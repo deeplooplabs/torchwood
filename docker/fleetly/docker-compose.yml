@@ -70,7 +70,7 @@ services:
         set -eu
         export TORCHWOOD_SECURITY_JWT_SECRET="$(cat /run/secrets/tw-jwt-secret)"
         export TORCHWOOD_SECURITY_SETUP_TOKEN="$(cat /run/secrets/tw-setup-token)"
-        export TORCHWOOD_DATA_DATABASE_SOURCE="$(cat /run/secrets/database:torchwood-pg)"
+        export TORCHWOOD_DATA_DATABASE_SOURCE="$(cat /run/secrets/database:torchwood-pg)?sslmode=disable"
         export TORCHWOOD_STORAGE_S3_ACCESS_KEY_ID="$(cat /run/secrets/tw-minio-user)"
         export TORCHWOOD_STORAGE_S3_SECRET_ACCESS_KEY="$(cat /run/secrets/tw-minio-password)"
         export TORCHWOOD_FUNCTIONS_DISPATCHER_SHARED_TOKEN="$(cat /run/secrets/tw-dispatcher-token)"
@@ -90,6 +90,11 @@ services:
       - "9060"
     environment:
       TORCHWOOD_ENV: "production"
+      # 监听地址必须显式给全（镜像不自动加载默认 config——缺省即随机端口，
+      # staging 真机实证 server 落 [::]:39477）；v0.1 形态同款基线。
+      TORCHWOOD_SERVER_HTTP_ADDR: ":9080"
+      TORCHWOOD_SERVER_GRPC_ADDR: ":9060"
+      TORCHWOOD_SERVER_METRICS_ADDR: "127.0.0.1:9040"
       # 镜像默认 config 是开发基线（redis 127.0.0.1/debug=true/dev_log_otp）；
       # 栈内形态逐键覆盖（viper 点号→下划线全键可表达）。
       TORCHWOOD_DATA_REDIS_ADDR: "redis:6379"
@@ -122,7 +127,7 @@ services:
       - |
         set -eu
         export TORCHWOOD_SECURITY_JWT_SECRET="$(cat /run/secrets/tw-jwt-secret)"
-        export TORCHWOOD_DATA_DATABASE_SOURCE="$(cat /run/secrets/database:torchwood-pg)"
+        export TORCHWOOD_DATA_DATABASE_SOURCE="$(cat /run/secrets/database:torchwood-pg)?sslmode=disable"
         export TORCHWOOD_STORAGE_S3_ACCESS_KEY_ID="$(cat /run/secrets/tw-minio-user)"
         export TORCHWOOD_STORAGE_S3_SECRET_ACCESS_KEY="$(cat /run/secrets/tw-minio-password)"
         export TORCHWOOD_FUNCTIONS_DISPATCHER_SHARED_TOKEN="$(cat /run/secrets/tw-dispatcher-token)"
@@ -136,6 +141,9 @@ services:
       - tw-dispatcher-token
     environment:
       TORCHWOOD_ENV: "production"
+      TORCHWOOD_SERVER_HTTP_ADDR: ":9080"
+      TORCHWOOD_SERVER_GRPC_ADDR: ":9060"
+      TORCHWOOD_SERVER_METRICS_ADDR: "127.0.0.1:9040"
       TORCHWOOD_DATA_REDIS_ADDR: "redis:6379"
       TORCHWOOD_DATA_DATABASE_DEBUG: "false"
       TORCHWOOD_STORAGE_S3_ENDPOINT: "http://minio:9000"
@@ -161,12 +169,16 @@ services:
       - -c
       - |
         set -eu
+        export TORCHWOOD_SECURITY_JWT_SECRET="$(cat /run/secrets/tw-jwt-secret)"
         export TORCHWOOD_FUNCTIONS_FLEETLY_TOKEN="$(cat /run/secrets/tw-fleetly-token)"
         exec /usr/local/bin/dispatcher
     networks: ["default", "taskGroup:dispatcher"]
-    secrets: [tw-fleetly-token]
+    secrets: [tw-jwt-secret, tw-fleetly-token]
     environment:
       TORCHWOOD_ENV: "production"
+      TORCHWOOD_SERVER_HTTP_ADDR: ":9080"
+      TORCHWOOD_SERVER_GRPC_ADDR: ":9060"
+      TORCHWOOD_SERVER_METRICS_ADDR: "127.0.0.1:9040"
       TORCHWOOD_DATA_REDIS_ADDR: "redis:6379"
       TORCHWOOD_SERVER_HTTP_PUBLIC_URL: "https://tw.dev.fleetly.run"
       TORCHWOOD_SECURITY_TRUSTED_PROXIES: "127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
@@ -194,12 +206,16 @@ services:
       - -c
       - |
         set -eu
+        export TORCHWOOD_SECURITY_JWT_SECRET="$(cat /run/secrets/tw-jwt-secret)"
         export TORCHWOOD_FUNCTIONS_PACKER_SHARED_TOKEN="$(cat /run/secrets/tw-packer-token)"
         exec /usr/local/bin/packer
     networks: [default]
-    secrets: [tw-packer-token]
+    secrets: [tw-jwt-secret, tw-packer-token]
     environment:
       TORCHWOOD_ENV: "production"
+      TORCHWOOD_SERVER_HTTP_ADDR: ":9080"
+      TORCHWOOD_SERVER_GRPC_ADDR: ":9060"
+      TORCHWOOD_SERVER_METRICS_ADDR: "127.0.0.1:9040"
       TORCHWOOD_FUNCTIONS_DRIVER: "fleetly"
       TORCHWOOD_FUNCTIONS_PACKER_ADDR: ":9071"
     healthcheck:
@@ -211,20 +227,33 @@ services:
 
 # ==================== 部署期作业（ADR-0030/0033：串行，失败即回滚） ====================
 x-fleetly-first-boot-jobs:
-  # migrate：golang-migrate 从公开仓库钉 commit 拉迁移（GHCR 镜像不含
-  # db/migrations；匿名 GitHub API 60 req/h/IP——首次全量 ~13 请求）。
+  # migrate：按序执行公开仓库钉 commit 的迁移 SQL（codeload 直链——匿名
+  # 无 API 限额）。镜像 = postgres:17-alpine（自带 sh/psql/wget；migrate/
+  # migrate 官方镜像无 shell，无法从 Secret 文件展开 DSN）。迁移体全带
+  # IF NOT EXISTS（重跑幂等）；schema_migrations 记账供未来工具链对齐。
   # 升级纪律：改应用镜像 tag 时必须同改 #ref（迁移与代码同版本）。
   - name: migrate
-    image: migrate/migrate:v4.18.1
+    image: postgres:17-alpine
     command:
       - sh
       - -c
       - |
         set -eu
-        exec /migrate \
-          -source "github://torchwoodcloud/torchwood/db/migrations#78ea1a4" \
-          -database "$(cat /run/secrets/database:torchwood-pg)" \
-          up
+        DSN="$(cat /run/secrets/database:torchwood-pg)"
+        mkdir -p /tmp/m && cd /tmp/m
+        wget -q -O tw.tar.gz "https://codeload.github.com/torchwoodcloud/torchwood/tar.gz/78ea1a4"
+        tar xzf tw.tar.gz --strip-components=3 "torchwood-78ea1a4/db/migrations"
+        psql "$DSN" -q -c "CREATE TABLE IF NOT EXISTS schema_migrations (version bigint NOT NULL PRIMARY KEY, dirty boolean NOT NULL)"
+        VER=$(psql "$DSN" -t -A -c "SELECT COALESCE(max(version),0) FROM schema_migrations")
+        echo "current version: $VER"
+        for f in *.up.sql; do
+          v=${f%%_*}
+          [ "$v" -gt "$VER" ] || { echo "skip $f (applied)"; continue; }
+          echo "applying $f"
+          psql "$DSN" -v ON_ERROR_STOP=1 -f "$f"
+          psql "$DSN" -q -c "INSERT INTO schema_migrations (version, dirty) VALUES ($v, false) ON CONFLICT (version) DO NOTHING"
+        done
+        echo "migrations applied"
     secrets: [database:torchwood-pg]
     ttl: 600s
 
@@ -240,6 +269,6 @@ x-fleetly-first-boot-jobs:
         set -eu
         export TORCHWOOD_SECURITY_JWT_SECRET="$(cat /run/secrets/tw-jwt-secret)"
         exec /usr/local/bin/torchwood admin sync-roles-sig \
-          --dsn "$(cat /run/secrets/database:torchwood-pg)"
+          --dsn "$(cat /run/secrets/database:torchwood-pg)?sslmode=disable"
     secrets: [database:torchwood-pg, tw-jwt-secret]
     ttl: 300s
