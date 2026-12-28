@@ -1,7 +1,7 @@
 package auth
 
 import (
-	"github.com/lynxland/grpcapi/policy"
+	"github.com/deeplooplabs/grpcapi/policy"
 
 	"testing"
 

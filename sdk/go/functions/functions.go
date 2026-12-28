@@ -12,7 +12,7 @@
 // NewServer(mux, secrets...) 组装「验签（X-Tw-Signature：时间窗 + 常数时间
 // 比较 + 双密钥轮换任一命中）→ body 形态探测（有 jsonrpc → RPC 轴、有
 // specversion → 事件轴）→ Mux 分发」的 http.Handler，可直接挂任意
-// http.Server / 云平台 HTTP 入口（fleetly app / k8s Service / 裸机）。内置：
+// http.Server / 云平台 HTTP 入口（k8s Service / Cloud Run / 裸机）。内置：
 // 可选探针 GET /_tw/health（部署平台探活用，不走验签）、请求体 4MB 上限、
 // handler panic 捕获（RPC 轴 → error 对象、事件轴 → 400 投递失败信号），
 // 不杀进程。
@@ -30,7 +30,7 @@
 // "server"）；executionId 是本次执行的关联键（RPC 轴 = JSON-RPC id 回显键、
 // 事件轴 = CloudEvent id）；apiBaseUrl 是平台 API base——由部署侧注入的 env
 // TW_API_BASE_URL 供给（NewServer 构建期读入每请求身份；v4 下 env 归部署侧
-// 下发，如 fleetly app env / compose）。NewClient(ctx) 据此零配置回访平台
+// 下发，如 k8s env / docker compose env）。NewClient(ctx) 据此零配置回访平台
 // API（未注入 env 时构造即报错，指明部署需注入）。
 //
 // # 协议演进宪法

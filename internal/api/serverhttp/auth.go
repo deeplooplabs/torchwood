@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/lynxland/grpcapi/policy"
+	"github.com/deeplooplabs/grpcapi/policy"
 	domainauth "github.com/torchwoodcloud/torchwood/internal/domain/auth"
 	"github.com/torchwoodcloud/torchwood/internal/domain/shared"
 	"google.golang.org/grpc/codes"

@@ -5,11 +5,9 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/deeplooplabs/igniti"
 	"github.com/google/wire"
-	"github.com/lynxland/lynx"
-	"github.com/lynxland/lynx/boot"
-	lynxbuildinfo "github.com/lynxland/lynx/buildinfo"
-	lynxdebug "github.com/lynxland/lynx/debug"
+	"github.com/spf13/viper"
 	"github.com/torchwoodcloud/torchwood/cmd/server/internal/runtime"
 	"github.com/torchwoodcloud/torchwood/internal/api"
 	apirealtime "github.com/torchwoodcloud/torchwood/internal/api/realtime"
@@ -33,12 +31,12 @@ import (
 	"github.com/torchwoodcloud/torchwood/internal/infra/projectschema"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/bootkit"
 	config "github.com/torchwoodcloud/torchwood/internal/pkg/config"
+	"github.com/torchwoodcloud/torchwood/pkg/buildinfo"
 )
 
 //go:generate wire
 
 var ProviderSet = wire.NewSet(
-	boot.New,
 	api.ProviderSet,
 	app.ProviderSet,
 	infra.ProviderSet,
@@ -46,12 +44,8 @@ var ProviderSet = wire.NewSet(
 	runtime.ProviderSet,
 
 	// 与 cmd/worker 共享的装配样板收敛在 bootkit（Round4 J4-1）。
-	bootkit.NewLogger,
-	bootkit.NewComponentBuilders,
+	bootkit.NewHealth,
 	bootkit.NewPreStarts,
-	bootkit.NewDrains,
-	bootkit.NewPreStops,
-	bootkit.NewPostStops,
 	NewGrantsReconcileHook,
 	NewScaleMetricsHook,
 	NewSchemaReconcileHook,
@@ -79,12 +73,12 @@ var ProviderSet = wire.NewSet(
 	wire.Bind(new(servergrpc.HealthCheckers), new(*health.Checkers)),
 )
 
-func NewAppConfig(app lynx.App) (*config.AppConfig, error) {
+func NewAppConfig(v *viper.Viper, logger *slog.Logger) (*config.AppConfig, error) {
 	var c config.AppConfig
-	if err := config.UnmarshalConfig(app.Config(), &c); err != nil {
+	if err := config.UnmarshalConfig(v, &c); err != nil {
 		return nil, err
 	}
-	if err := bootkit.ValidateAppConfig(app.Logger(), &c); err != nil {
+	if err := bootkit.ValidateAppConfig(logger, &c); err != nil {
 		return nil, err
 	}
 	// R4-J2-4：启用页 token 签名（HMAC，purpose 派生自 jwt.secret）。
@@ -101,45 +95,34 @@ func NewAppConfig(app lynx.App) (*config.AppConfig, error) {
 	return &c, nil
 }
 
-// NewBuildInfo 返回编译期注入的版本信息——lynx v1.20.0 框架级 buildinfo
-// 包（ldflags 唯一注入目标，构建脚本经 lynx/buildinfo.* 三元组注入），
-// /v1/server/health/version 与框架 debug /version 同源。
-func NewBuildInfo() lynxbuildinfo.BuildInfo {
-	return lynx.BuildInfo()
+// NewBuildInfo 返回编译期注入的版本信息（本仓 pkg/buildinfo，ldflags 唯一
+// 注入目标），/v1/server/health/version 与 debug /version 同源。
+func NewBuildInfo() buildinfo.BuildInfo {
+	return buildinfo.Current()
 }
 
-// NewComponents 返回服务注册顺序：grpc → gateway → realtime-subscriber
-// → metrics → debug。
-//
-// 关停顺序说明（R09-P2-4，更新至 Lynx v1.3.0）：Lynx v1.3.0 仍经 oklog/run 停止服务——正常关停
-// 路径按注册顺序（而非逆序）逐个有界停止，即 grpc → gateway →
-// realtime-subscriber → metrics → debug；逆序停止仅用于框架内部 Init/OnPreStart
-// 失败路径的资源清理（stopServices）。依赖方向为 gateway → grpc，理想
-// 顺序应先停 gateway 再停 grpc；但关停前已有 30s 排水窗口（readiness
-// 摘流 + LB 摘除），且各服务 Stop 均有界，故 grpc 先停仅影响窗口内剩余
-// 的少量在途转发请求，可接受。realtime-subscriber 停在 gateway 之后：
-// 此时新事件仍会被 worker XADD 进 Stream，重启后由 XGROUP 0-0 + PEL
-// 认领续投（at-least-once）。metrics 最后停，Prometheus 采集在关停全程
-// 可用。debug 垫底：pprof/version 诊断面关停期间无消费方，先停无影响。
-// cleanup（DB/Redis 等底层资源）不注册进 Lynx，在 runner.RunE()
-// 返回后由 main 统一执行。
+// NewComponents 返回 igniti Unit 列表（同时作为启动顺序标识与关停归属标签）：
+// grpc → gateway → realtime-subscriber → metrics → debug。
+// igniti.Run 并发启动并在关停前预留排水窗口（readiness 摘流 + LB 摘除），
+// 关停阶段并发有界 Shutdown；各服务在窗口内仍保持在途处理能力。
+// cleanup（DB/Redis 等底层资源）由 runWithConfig 在 igniti.Run 返回后执行。
 func NewComponents(
 	grpcServer *runtime.GRPCAPIService,
 	gatewayServer *runtime.GRPCGatewayServer,
 	realtimeSubscriber *bootkit.RunnerService,
 	metricsServer *runtime.MetricsServer,
-	debugServer *lynxdebug.Service,
-) []lynx.Service {
-	return []lynx.Service{
-		grpcServer,
-		gatewayServer,
-		realtimeSubscriber,
-		metricsServer,
-		debugServer,
+	debugServer *runtime.DebugServer,
+) []igniti.Unit {
+	return []igniti.Unit{
+		igniti.Named("grpc", grpcServer),
+		igniti.Named("gateway", gatewayServer),
+		igniti.Named("realtime-subscriber", realtimeSubscriber),
+		igniti.Named("metrics", metricsServer),
+		igniti.Named("debug", debugServer),
 	}
 }
 
-// newRealtimeSubscriber 把 RealtimeFanout 端口包成 lynx actor（壳样板收敛于
+// newRealtimeSubscriber 把 RealtimeFanout 端口包成 igniti Unit（壳样板收敛于
 // bootkit.RunnerService，与 cmd/worker 的 outbox-worker 同款）。
 func newRealtimeSubscriber(sub shared.RealtimeFanout, logger *slog.Logger) *bootkit.RunnerService {
 	return bootkit.NewRunnerService("realtime-subscriber", sub, logger)

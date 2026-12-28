@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/deeplooplabs/igniti"
 	"github.com/stretchr/testify/require"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/testutil"
 )
@@ -181,4 +182,21 @@ func waitForCalls(t *testing.T, calls *atomic.Int64, want int64) {
 		time.Sleep(time.Millisecond)
 	}
 	require.GreaterOrEqual(t, calls.Load(), want, "probe did not start in time")
+}
+
+func TestCheckers_RegisterHealth(t *testing.T) {
+	h := igniti.NewHealth()
+	c := NewCheckersFromDeps(
+		&DependencyChecker{Name: "postgres", Check: func(ctx context.Context) error { return nil }},
+		&DependencyChecker{Name: "redis", Check: func(ctx context.Context) error { return errors.New("down") }},
+	)
+	require.NoError(t, c.RegisterHealth(h))
+	require.Error(t, h.Check(context.Background()))
+	// 重复注册同名项报错
+	require.Error(t, c.RegisterHealth(h))
+
+	h2 := igniti.NewHealth()
+	c2 := NewCheckersFromDeps(&DependencyChecker{Name: "postgres", Check: func(ctx context.Context) error { return nil }})
+	require.NoError(t, c2.RegisterHealth(h2))
+	require.NoError(t, h2.Check(context.Background()))
 }

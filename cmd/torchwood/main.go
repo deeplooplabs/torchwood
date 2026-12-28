@@ -5,7 +5,7 @@ import (
 	"os"
 
 	"github.com/lynxland/commands"
-	lynxbuildinfo "github.com/lynxland/lynx/buildinfo"
+	"github.com/torchwoodcloud/torchwood/pkg/buildinfo"
 )
 
 func main() {
@@ -23,15 +23,10 @@ func main() {
 // .env; set +a），取值优先级不变（显式旗标 > env > profile > 内建默认）。
 // 守卫测试：TestMainNoDotEnvAutoLoad。
 //
-// 版本串：ldflags 由构建脚本注入 lynx 框架级 buildinfo 包（v1.20.0，唯一
-// 注入目标，与 cmd/server、cmd/worker 一致）；Display 把 commit/date 拼进
-// 人读串（空版本兜底 "dev"），与框架 debug /version 同源同形。此处 import
-// buildinfo 叶子包（零依赖）而非 lynx 根包，CLI 二进制不拖入框架。
+// 版本串：ldflags 由构建脚本注入本仓 pkg/buildinfo（与 cmd/server、cmd/worker
+// 一致，零依赖叶子包）；Display 把 commit/date 拼进人读串（空版本兜底 "dev"），
+// 与 server debug /version 同源。
 func run(env *commands.Environment, args []string) int {
-	app := NewApp(lynxbuildinfo.BuildInfo{
-		Version: lynxbuildinfo.Version,
-		Commit:  lynxbuildinfo.Commit,
-		Date:    lynxbuildinfo.Date,
-	}.Display())
+	app := NewApp(buildinfo.Current().Display())
 	return app.Run(context.Background(), env, args)
 }

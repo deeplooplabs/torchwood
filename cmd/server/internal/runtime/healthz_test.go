@@ -6,48 +6,20 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"sync/atomic"
 	"testing"
 	"time"
 
-	"github.com/lynxland/lynx"
-	lynxhttp "github.com/lynxland/lynx/server/http"
+	"github.com/deeplooplabs/igniti"
+	ignitihealth "github.com/deeplooplabs/igniti/contrib/builtin/health"
+	ignitihttp "github.com/deeplooplabs/igniti/contrib/builtin/http"
 	"github.com/stretchr/testify/require"
 )
 
-// TestHealthz_Readiness 用真实监听验证 lynxhttp 的 /healthz/readiness：
-// checkers 全 ok → 200；任一失败 → 503。gRPC gateway 与 lynx 的 HTTP
-// readiness 走同一 WithHealthCheckers 机制。
+// TestHealthz_Readiness 用真实监听验证 igniti.Health + contrib/builtin/health：
+// Running 且 checkers 全 ok → readiness 200；任一失败 → 503；进入摘流
+// （Draining）后 readiness → 503 而 liveness 恒 200。gateway 复用同一机制。
 func TestHealthz_Readiness(t *testing.T) {
-	var lc net.ListenConfig
-	lis, err := lc.Listen(context.Background(), "tcp", "127.0.0.1:0")
-	require.NoError(t, err)
-	addr := lis.Addr().String()
-	require.NoError(t, lis.Close())
-
-	ok := func() error { return nil }
-	fail := func() error { return errors.New("db down") }
-
-	start := func(t *testing.T, checkers lynx.HealthCheckersFunc) string {
-		t.Helper()
-		srv := lynxhttp.NewServer(
-			http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }),
-			lynxhttp.WithAddr(addr),
-			lynxhttp.WithHealthCheckers(checkers),
-		)
-		ctx, cancel := context.WithCancel(context.Background())
-		go func() { _ = srv.Start(ctx) }()
-		t.Cleanup(func() {
-			cancel()
-			stopCtx, stopCancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer stopCancel()
-			_ = srv.Stop(stopCtx)
-		})
-		return addr
-	}
-
-	// probe 发起 GET 并排空 body；网络未就绪时返回错误而非断言失败
-	// （require.Eventually 的条件函数中禁止 require.*——FailNow 会终止轮询
-	// 协程，导致首连失败后不再重试）。
 	probe := func(url string) (int, error) {
 		req, err := http.NewRequestWithContext(context.Background(), http.MethodGet, url, nil)
 		if err != nil {
@@ -62,42 +34,78 @@ func TestHealthz_Readiness(t *testing.T) {
 		return resp.StatusCode, nil
 	}
 
-	waitReady := func(t *testing.T, base string) {
-		t.Helper()
-		require.Eventually(t, func() bool {
-			code, err := probe(base + "/healthz/liveness")
-			return err == nil && code == http.StatusOK
-		}, 5*time.Second, 20*time.Millisecond, "server not ready")
-	}
-
 	getStatus := func(t *testing.T, url string) int {
 		t.Helper()
-		code, err := probe(url)
-		require.NoError(t, err)
+		var code int
+		var err error
+		require.Eventually(t, func() bool {
+			code, err = probe(url)
+			return err == nil
+		}, 5*time.Second, 20*time.Millisecond)
 		return code
 	}
 
-	t.Run("all healthy -> 200", func(t *testing.T) {
-		start(t, func() []lynx.Checker { return []lynx.Checker{okChecker{ok}} })
-		waitReady(t, "http://"+addr)
+	t.Run("running healthy and draining transitions", func(t *testing.T) {
+		lis, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		base := "http://" + lis.Addr().String()
 
-		require.Equal(t, http.StatusOK, getStatus(t, "http://"+addr+"/healthz/readiness"))
-		require.Equal(t, http.StatusOK, getStatus(t, "http://"+addr+"/healthz/liveness"))
-	})
+		h := igniti.NewHealth()
+		var failed atomic.Bool
+		require.NoError(t, h.Add("db", func(ctx context.Context) error {
+			if failed.Load() {
+				return errors.New("db down")
+			}
+			return nil
+		}))
+		liveness := ignitihealth.LivenessHandler(h)
+		readiness, err := ignitihealth.ReadinessHandler(h)
+		require.NoError(t, err)
+		mux := http.NewServeMux()
+		mux.Handle("/healthz/liveness", liveness)
+		mux.Handle("/healthz/readiness", readiness)
 
-	t.Run("one failed -> 503", func(t *testing.T) {
-		start(t, func() []lynx.Checker { return []lynx.Checker{okChecker{fail}} })
-		waitReady(t, "http://"+addr)
+		srv := &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second}
+		unit := ignitihttp.New(srv, lis)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			done <- igniti.Run(ctx, []igniti.Unit{unit},
+				igniti.WithHealth(h),
+				igniti.WithDrainTimeout(200*time.Millisecond),
+				igniti.WithShutdownTimeout(2*time.Second),
+			)
+		}()
+		defer func() {
+			cancel()
+			select {
+			case <-done:
+			case <-time.After(5 * time.Second):
+			}
+		}()
 
-		require.Equal(t, http.StatusServiceUnavailable, getStatus(t, "http://"+addr+"/healthz/readiness"))
-		require.Equal(t, http.StatusOK, getStatus(t, "http://"+addr+"/healthz/liveness"))
+		// 等 Run 进入 Running 状态。
+		require.Eventually(t, func() bool {
+			return h.State() == igniti.StateRunning
+		}, 5*time.Second, 10*time.Millisecond)
+
+		require.Equal(t, http.StatusOK, getStatus(t, base+"/healthz/liveness"))
+		require.Equal(t, http.StatusOK, getStatus(t, base+"/healthz/readiness"))
+
+		// 依赖失败 → readiness 503，liveness 仍 200。
+		failed.Store(true)
+		require.Equal(t, http.StatusServiceUnavailable, getStatus(t, base+"/healthz/readiness"))
+		require.Equal(t, http.StatusOK, getStatus(t, base+"/healthz/liveness"))
+
+		// 恢复依赖，然后取消 ctx 触发摘流 → draining 503。
+		failed.Store(false)
+		require.Equal(t, http.StatusOK, getStatus(t, base+"/healthz/readiness"))
+		cancel()
+		require.Eventually(t, func() bool {
+			return h.State() == igniti.StateDraining
+		}, 2*time.Second, 10*time.Millisecond)
+		require.Equal(t, http.StatusServiceUnavailable, getStatus(t, base+"/healthz/readiness"))
+		require.Equal(t, http.StatusOK, getStatus(t, base+"/healthz/liveness"))
+		<-done
 	})
 }
-
-type okChecker struct {
-	fn func() error
-}
-
-func (c okChecker) CheckHealth() error { return c.fn() }
-
-var _ lynx.Checker = okChecker{}

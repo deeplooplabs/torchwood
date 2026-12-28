@@ -1,5 +1,6 @@
-// Package health 提供依赖健康检查器：单依赖探测（lynx.Checker）与
-// 并行探测集合（Details），供 gRPC/HTTP 健康端点与 lynx readiness 使用。
+// Package health 提供依赖健康检查器：单依赖探测（DependencyChecker）与
+// 并行探测集合（Details），供 gRPC 健康端点、业务 HealthService 与 igniti
+// readiness（igniti.Health）使用。
 package health
 
 import (
@@ -8,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lynxland/lynx"
+	"github.com/deeplooplabs/igniti"
 	"github.com/redis/go-redis/v9"
 	serverv1 "github.com/torchwoodcloud/torchwood/genproto/server/v1"
 	"github.com/torchwoodcloud/torchwood/internal/domain/storage"
@@ -22,19 +23,30 @@ const DefaultTimeout = 2 * time.Second
 // 外部轮询时避免每次请求都打穿到数据库/Redis/MinIO。
 const resultCacheTTL = 10 * time.Second
 
-// DependencyChecker 单依赖探测；实现 lynx.Checker（CheckHealth() error，
-// 无 ctx，超时在内部自控）。
+// DependencyChecker 单依赖探测：Check(ctx) 由调用方传超时上下文；CheckHealth()
+// 以独立超时执行探测。
 type DependencyChecker struct {
 	Name    string
 	Timeout time.Duration // 默认 2s
 	Check   func(ctx context.Context) error
 }
 
-// CheckHealth 以独立超时执行探测，实现 lynx.Checker。
+// CheckHealth 以独立超时执行探测（保留给无 ctx 的调用方与测试）。
 func (c *DependencyChecker) CheckHealth() error {
 	ctx, cancel := context.WithTimeout(context.Background(), c.timeout())
 	defer cancel()
-	return c.Check(ctx)
+	return c.run(ctx)
+}
+
+func (c *DependencyChecker) run(ctx context.Context) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	probeCtx, cancel := context.WithTimeout(ctx, c.timeout())
+	defer cancel()
+	return c.Check(probeCtx)
 }
 
 func (c *DependencyChecker) timeout() time.Duration {
@@ -43,8 +55,6 @@ func (c *DependencyChecker) timeout() time.Duration {
 	}
 	return c.Timeout
 }
-
-var _ lynx.Checker = (*DependencyChecker)(nil)
 
 // Checkers 是依赖集合（只读，并发安全）。
 type Checkers struct {
@@ -92,20 +102,32 @@ func NewCheckersFromDeps(deps ...*DependencyChecker) *Checkers {
 	return &Checkers{deps: deps}
 }
 
-// Deps 返回全部依赖（供 lynx.HealthCheckersFunc 使用）。
-func (c *Checkers) Deps() []lynx.Checker {
-	deps := make([]lynx.Checker, 0, len(c.deps))
-	for _, d := range c.deps {
-		deps = append(deps, d)
+// Deps 返回全部依赖探测项。
+func (c *Checkers) Deps() []*DependencyChecker {
+	out := make([]*DependencyChecker, len(c.deps))
+	copy(out, c.deps)
+	return out
+}
+
+// RegisterHealth 把全部依赖注册进 igniti.Health：进程处于 Running 且全部依赖
+// 探测通过时 readiness 才返回 200；进入摘流（Draining）或任一依赖失败自动 503。
+func (c *Checkers) RegisterHealth(h *igniti.Health) error {
+	if h == nil {
+		return fmt.Errorf("igniti.Health is nil")
 	}
-	return deps
+	for _, dep := range c.deps {
+		dep := dep
+		if err := h.Add(dep.Name, dep.run); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // Details 并行探测各依赖（各自超时 + recover 兜底），返回逐依赖状态；
 // 探测失败不影响其他依赖。结果带快照缓存（默认 10s，可用 CacheTTL 覆盖）：
 // TTL 内重复调用直接返回上次结果；缓存失效时并发调用共享同一次刷新
-// （singleflight），不会各自打穿下游依赖（readiness 语义仍由 lynx 聚合
-// 实时决定）。
+// （singleflight），不会各自打穿下游依赖。
 func (c *Checkers) Details(ctx context.Context) []*serverv1.DependencyStatus {
 	c.mu.Lock()
 	if c.cached != nil && time.Since(c.cachedAt) < c.cacheTTL() {

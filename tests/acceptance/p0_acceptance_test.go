@@ -39,7 +39,7 @@ import (
 	"github.com/torchwoodcloud/torchwood/internal/pkg/contexts"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/testutil"
 
-	"github.com/lynxland/grpcapi/authz"
+	"github.com/deeplooplabs/grpcapi/authz"
 )
 
 func TestP0_Section6_AdminProjectAccess(t *testing.T) {

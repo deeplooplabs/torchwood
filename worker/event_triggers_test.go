@@ -429,13 +429,13 @@ func TestWorkerEventLoop_GracefulShutdown(t *testing.T) {
 	started := make(chan struct{})
 	go func() {
 		close(started)
-		_ = w.Start(startCtx)
+		_ = w.Run(startCtx)
 	}()
 	<-started
 	time.Sleep(300 * time.Millisecond) // 让 eventLoop 进入消费阻塞
 	stopCtx, stopCancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer stopCancel()
-	require.NoError(t, w.Stop(stopCtx))
+	require.NoError(t, w.Shutdown(stopCtx))
 	startCancel()
 }
 

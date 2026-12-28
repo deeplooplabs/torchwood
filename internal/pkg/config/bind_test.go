@@ -1,10 +1,11 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/lynxland/lynx"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -87,12 +88,12 @@ idgen:
     users: "user:{id}"
 `
 
-func newTestConfig(t *testing.T, yaml string) lynx.Config {
+func newTestConfig(t *testing.T, yaml string) *viper.Viper {
 	t.Helper()
 	v := viper.New()
 	v.SetConfigType("yaml")
 	require.NoError(t, v.ReadConfig(strings.NewReader(yaml)))
-	return lynx.NewViperConfig(v)
+	return v
 }
 
 func TestUnmarshalConfig(t *testing.T) {
@@ -128,7 +129,7 @@ func TestUnmarshalConfig(t *testing.T) {
 	require.False(t, out.GetStorage().GetS3().GetUseSsl())
 	require.Equal(t, "./data", out.GetStorage().GetLocal().GetPath())
 
-	// 退役键（functions.executor/docker/fleetly/driver/…、telemetry）不在本夹具
+	// 退役键（functions.executor/docker/driver/…、telemetry）不在本夹具
 	// 重建；proto 未知字段容忍语义（存量 yaml 残留键不报错不绑定）由
 	// TestFunctionsInvokeBinding 的 driver/docker 残留夹具钉住。
 
@@ -158,7 +159,7 @@ func TestConfigureConfigSourceEnvBinding(t *testing.T) {
 	t.Setenv("TORCHWOOD_SECURITY_TRUSTED_PROXIES", "10.0.0.0/8,192.168.0.0/16")
 	t.Setenv("TORCHWOOD_SECURITY_SESSIONS_MAX_PER_USER", "3")
 
-	require.NoError(t, ConfigureConfigSource(f, lynx.NewViperConfig(v)))
+	require.NoError(t, ConfigureConfigSource(f, v))
 
 	require.Equal(t, ":10001", v.GetString("server.grpc.addr"))
 	require.Equal(t, "env-access-key", v.GetString("storage.s3.access_key_id"))
@@ -179,10 +180,10 @@ func TestConfigureConfigSourceEnvBindingUnmarshal(t *testing.T) {
 	t.Setenv("TORCHWOOD_STORAGE_S3_SECRET_ACCESS_KEY", "env-secret")
 	t.Setenv("TORCHWOOD_SECURITY_TRUSTED_PROXIES", "10.0.0.0/8,192.168.0.0/16")
 
-	require.NoError(t, ConfigureConfigSource(f, lynx.NewViperConfig(v)))
+	require.NoError(t, ConfigureConfigSource(f, v))
 
 	var out AppConfig
-	require.NoError(t, UnmarshalConfig(lynx.NewViperConfig(v), &out))
+	require.NoError(t, UnmarshalConfig(v, &out))
 	require.Equal(t, ":10001", out.GetServer().GetGrpc().GetAddr())
 	require.Equal(t, "env-access-key", out.GetStorage().GetS3().GetAccessKeyId())
 	require.Equal(t, "env-secret", out.GetStorage().GetS3().GetSecretAccessKey())
@@ -223,9 +224,9 @@ security:
 	t.Setenv("TORCHWOOD_SECURITY_RATE_LIMIT_IP_LIMIT", "42")
 	t.Setenv("TORCHWOOD_SECURITY_RATE_LIMIT_API_KEY_WINDOW", "10s")
 
-	require.NoError(t, ConfigureConfigSource(f, lynx.NewViperConfig(v)))
+	require.NoError(t, ConfigureConfigSource(f, v))
 	var envOut AppConfig
-	require.NoError(t, UnmarshalConfig(lynx.NewViperConfig(v), &envOut))
+	require.NoError(t, UnmarshalConfig(v, &envOut))
 	envRL := envOut.GetSecurity().GetRateLimit()
 	require.NotNil(t, envRL)
 	require.True(t, envRL.GetEnabled())
@@ -261,8 +262,50 @@ functions:
 
 	t.Setenv("TORCHWOOD_FUNCTIONS_INVOKE_ALLOW_PRIVATE_TARGETS", "false")
 
-	require.NoError(t, ConfigureConfigSource(f, lynx.NewViperConfig(v)))
+	require.NoError(t, ConfigureConfigSource(f, v))
 	var envOut AppConfig
-	require.NoError(t, UnmarshalConfig(lynx.NewViperConfig(v), &envOut))
+	require.NoError(t, UnmarshalConfig(v, &envOut))
 	require.False(t, envOut.GetFunctions().GetInvoke().GetAllowPrivateTargets())
+}
+
+func TestLoadFlagsEnvAndFile(t *testing.T) {
+	dir := t.TempDir()
+	yaml := []byte(`server:
+  grpc:
+    addr: ":1111"
+logging:
+  level: warn
+`)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.yaml"), yaml, 0o600))
+
+	// YAML 文件 + logging.level
+	v, err := Load(NewFlagSet("test"), []string{"--config-dir", dir})
+	require.NoError(t, err)
+	require.Equal(t, "warn", LogLevel(v))
+	var out AppConfig
+	require.NoError(t, UnmarshalConfig(v, &out))
+	require.Equal(t, ":1111", out.GetServer().GetGrpc().GetAddr())
+
+	// 环境变量覆盖 YAML；logging.level 也走环境变量（logging.level 非 proto 字段，直接 v.Get）
+	t.Setenv("TORCHWOOD_SERVER_GRPC_ADDR", ":1222")
+	t.Setenv("TORCHWOOD_LOGGING_LEVEL", "error")
+	v, err = Load(NewFlagSet("test"), []string{"--config-dir", dir})
+	require.NoError(t, err)
+	require.Equal(t, "error", v.GetString("logging.level"))
+	require.NoError(t, UnmarshalConfig(v, &out))
+	require.Equal(t, ":1222", out.GetServer().GetGrpc().GetAddr())
+
+	// 显式 --log-level 覆盖 YAML 与 env（v.Set 最高优先级）
+	v, err = Load(NewFlagSet("test"), []string{"--config-dir", dir, "--log-level", "debug"})
+	require.NoError(t, err)
+	require.Equal(t, "debug", LogLevel(v))
+
+	// 搜索目录无配置文件：容忍纯 env 部署
+	v, err = Load(NewFlagSet("test"), []string{"--config-dir", t.TempDir()})
+	require.NoError(t, err)
+	require.NotNil(t, v)
+
+	// 显式 -c 指向不存在文件：硬失败
+	_, err = Load(NewFlagSet("test"), []string{"-c", filepath.Join(t.TempDir(), "missing.yaml")})
+	require.Error(t, err)
 }

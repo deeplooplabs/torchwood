@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lynxland/lynx"
 	"github.com/redis/go-redis/v9"
 	appfunctions "github.com/torchwoodcloud/torchwood/internal/app/functions"
 	appwebhooks "github.com/torchwoodcloud/torchwood/internal/app/webhooks"
@@ -161,11 +160,7 @@ func NewWorkerWithWebhooks(functions *appfunctions.Functions, queue domainshared
 
 func (w *Worker) Name() string { return "functions-worker" }
 
-func (w *Worker) Init(ctx lynx.AppContext) error {
-	return nil
-}
-
-func (w *Worker) Start(ctx context.Context) error {
+func (w *Worker) Run(ctx context.Context) error {
 	runCtx, cancel := context.WithCancel(ctx)
 	w.mu.Lock()
 	w.cancel = cancel
@@ -212,8 +207,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	}
 	w.logger.Info("worker started", "workers", w.workers)
 
-	// Start 必须阻塞到应用上下文取消（lynx 把 Start 作为 run.Group actor，
-	// 立即返回会被判定为服务完成而触发关停）。
+	// Run 阻塞运行到上下文取消（igniti 托管 Unit.Run，Run 返回 nil 表示自然完成）。
 	<-ctx.Done()
 	return nil
 }
@@ -304,7 +298,7 @@ func (w *Worker) webhookEventLoop(ctx context.Context) {
 	}
 }
 
-func (w *Worker) Stop(ctx context.Context) error {
+func (w *Worker) Shutdown(ctx context.Context) error {
 	w.mu.Lock()
 	cancel := w.cancel
 	w.cancel = nil

@@ -1,7 +1,7 @@
 # AGENTS 指南
 
 ## 总体说明
-- 本仓库使用 Lynx + Clean Architecture：`internal/api`（传输层）、`internal/app`（用例层）、`internal/domain`（领域与端口）、`internal/infra`（适配器层）。目录约定：`internal/` = 四层 + 业务共享内核 `internal/pkg/`（`config`/`contexts`/`bootkit`/`testutil`/`runbook`）；`pkg/` = 通用可复用库（`buildinfo`/`query`/`crud` 等）；server 专属运行时装配在 `cmd/server/internal/runtime`；仓库根顶层组件包：`worker/`（后台作业实现，入口 `cmd/worker` 只留 main + Wire 装配骨架）、`cli/`（Torchwood CLI 实现，入口 `cmd/torchwood` 只留 main + 装配）；共三二进制（server / worker / torchwood，Functions v4 起 dispatcher / packer 已退役）。
+- 本仓库使用 igniti（生命周期/装配）+ `github.com/deeplooplabs/grpcapi`（gRPC 服务装配/策略）+ Clean Architecture：`internal/api`（传输层）、`internal/app`（用例层）、`internal/domain`（领域与端口）、`internal/infra`（适配器层）。目录约定：`internal/` = 四层 + 业务共享内核 `internal/pkg/`（`config`/`contexts`/`bootkit`/`testutil`/`runbook`）；`pkg/` = 通用可复用库（`buildinfo`/`query`/`crud` 等）；server 专属运行时装配在 `cmd/server/internal/runtime`；仓库根顶层组件包：`worker/`（后台作业实现，入口 `cmd/worker` 只留 main + Wire 装配骨架）、`cli/`（Torchwood CLI 实现，入口 `cmd/torchwood` 只留 main + 装配）；共三二进制（server / worker / torchwood，Functions v4 起 dispatcher / packer 已退役）。
 - Torchwood 产品定位包含 **AI/Agent-Native**：Protobuf + OpenAPI 定义可机器读取的 API；Server API 通过 scoped API Key 供 Agent/自动化调用；详见 `docs/roadmap.md` §0 与 `sdk/README.md`。
 - 运行时组合通过 Wire 注入：`cmd/server/provides.go` -> `cmd/server/wire_gen.go`。
 - 服务器组件由 `cmd/server/provides.go` 启动，包含 gRPC、grpc-gateway、独立 HTTP handler、metrics、Admin Console SPA。
@@ -35,7 +35,7 @@
 ## 配置与环境约定
 - 配置 schema 由 `internal/pkg/config/config.proto` 定义，运行时绑定位于 `internal/pkg/config/bind.go`。
 - 环境变量覆盖前缀为 `TORCHWOOD_`；键名会从点号路径映射而来，例如 `data.database.source` -> `TORCHWOOD_DATA_DATABASE_SOURCE`。
-- `TORCHWOOD_ENV`（development/production）决定关停排水窗口：development 为 0，production 默认 30s；可被 `TORCHWOOD_SERVER_DRAIN_TIMEOUT` 覆盖。Lynx 在绑定 YAML 之前就需要该值，因此不进 `config.proto`。
+- `TORCHWOOD_ENV`（development/production）决定关停排水窗口：development 为 0，production 默认 30s；可被 `TORCHWOOD_SERVER_DRAIN_TIMEOUT` 覆盖。进程启动早期（读取 YAML 前）就需要该值，因此不进 `config.proto`。
 - MinIO 凭据请使用 `TORCHWOOD_STORAGE_S3_ACCESS_KEY_ID` 和 `TORCHWOOD_STORAGE_S3_SECRET_ACCESS_KEY`。
 - `cmd/server/main.go` 会通过 `godotenv` 尝试加载 `.env`，然后默认从 `./configs` 绑定配置。
 - `mise.toml` 的 `[env] _.file = ".env"` 为所有 mise 任务加载仓库根 `.env`；mise 会覆盖同名 shell 变量，一次性覆盖 `.env` 值请用任务专属变量（如迁移的 `MIGRATE_DSN`），不要指望 `TORCHWOOD_*=... mise run <task>` 生效。

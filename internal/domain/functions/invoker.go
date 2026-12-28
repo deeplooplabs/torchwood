@@ -10,9 +10,9 @@ import (
 //
 // 与旧 Execution 的差异（退役字段随执行面外包消解）：
 //   - 池策略五字段（Min/MaxInstances、IdleTTL、MaxRequests、Concurrency）
-//     退役——常驻服务的容量归 substrate（fleetly 副本数 / k8s HPA / 用户自管）；
+//     退役——常驻服务的容量归部署侧（k8s HPA / 副本数 / 用户自管）；
 //   - Runtime / Spec / Env / SourcePath 退役——运行时与 env 归部署侧
-//     （fleetly CLI 下发 / 用户自管，D9）；
+//     （部署侧 env 注入 / 用户自管，D9）；
 //   - 新增 TargetURL / TargetSecret——单一 endpoint target（D8'）；
 //   - 新增 Method——触发器路由收编进 JSON-RPC method（D1）。
 type Invocation struct {
@@ -56,7 +56,7 @@ type Invocation struct {
 // 字段命名与旧 ExecutionResult 对齐（StatusCode/Headers/ResponseB64/
 // Response），HTTP 触发器透传面（finishTransparent）按本结构收敛、只换
 // 数据来源不改消费代码。旧 Stdout/Stderr 退役——日志归 substrate 侧
-// （fleetly logs / 用户服务自管），torchwood 只见网关往返结果。
+// （k8s logs / 用户服务自管），torchwood 只见网关往返结果。
 type InvocationResult struct {
 	// StatusCode 是 http.request 的透传 HTTP status（fetch 语义：非零是
 	// 一等结果）；其余 method 恒 0。

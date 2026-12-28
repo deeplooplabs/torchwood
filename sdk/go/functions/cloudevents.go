@@ -45,8 +45,8 @@ type server struct {
 // 平台用，不走验签）→ Verify 验签 → body 形态探测 → RPC 轴（jsonrpc：
 // invoke / http.request）或事件轴（specversion：cron.tick → Cron、其余
 // type → Event）→ Mux 注册的 handler。构建期读一次部署注入的 TW_API_BASE_URL
-// 注入每请求身份。可直接挂任意 http.Server / 云平台 HTTP 入口（fleetly app
-// / k8s Service / 裸机）。
+// 注入每请求身份。可直接挂任意 http.Server / 云平台 HTTP 入口
+// （k8s Service / Cloud Run / 裸机）。
 //
 // 用法：
 //

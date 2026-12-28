@@ -54,7 +54,7 @@ func (p *Periodic) After(initialDelay time.Duration) *Periodic {
 	return p
 }
 
-// Start 阻塞运行周期循环到 ctx 取消（lynx actor 契约：Start 不得立即返回）。
+// Start 阻塞运行周期循环到 ctx 取消（后台周期任务契约：Start 不得立即返回）。
 func (p *Periodic) Start(ctx context.Context) error {
 	ticker := time.NewTicker(p.interval)
 	defer ticker.Stop()

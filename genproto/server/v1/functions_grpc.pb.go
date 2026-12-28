@@ -42,8 +42,7 @@ const (
 //
 // FunctionsService 管理 Functions v4 的函数与调用（docs/design/functions-v4.md）：
 // 函数 = 常驻服务（endpoint target），torchwood 只做路由、身份、记账与投递
-// ——执行面（打包/构建/部署/池/运行时/变量）已整体外包，归 fleetly CLI 或
-// 用户自有工具链。一次调用统一为 invocation（v4 §2 重命名：CreateExecution →
+// ——执行面（打包/构建/部署/池/运行时/变量）已整体外包，归用户自有工具链。一次调用统一为 invocation（v4 §2 重命名：CreateExecution →
 // InvokeFunction / executions → invocations）。
 type FunctionsServiceClient interface {
 	// CreateFunction 创建函数：endpoint target（url）创建时录入，签名密钥
@@ -234,8 +233,7 @@ func (c *functionsServiceClient) RotateFunctionTriggerToken(ctx context.Context,
 //
 // FunctionsService 管理 Functions v4 的函数与调用（docs/design/functions-v4.md）：
 // 函数 = 常驻服务（endpoint target），torchwood 只做路由、身份、记账与投递
-// ——执行面（打包/构建/部署/池/运行时/变量）已整体外包，归 fleetly CLI 或
-// 用户自有工具链。一次调用统一为 invocation（v4 §2 重命名：CreateExecution →
+// ——执行面（打包/构建/部署/池/运行时/变量）已整体外包，归用户自有工具链。一次调用统一为 invocation（v4 §2 重命名：CreateExecution →
 // InvokeFunction / executions → invocations）。
 type FunctionsServiceServer interface {
 	// CreateFunction 创建函数：endpoint target（url）创建时录入，签名密钥

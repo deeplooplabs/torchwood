@@ -4,8 +4,6 @@ import (
 	"context"
 	"log/slog"
 	"time"
-
-	"github.com/lynxland/lynx"
 )
 
 // OrphanChunkCleaner 抽象 Storage 的孤儿分片清理能力（wire 绑定到
@@ -47,13 +45,9 @@ func NewChunkCleaner(cleaner OrphanChunkCleaner, logger *slog.Logger) *ChunkClea
 
 func (c *ChunkCleaner) Name() string { return "chunk-cleaner" }
 
-func (c *ChunkCleaner) Init(ctx lynx.AppContext) error {
-	return nil
-}
+func (c *ChunkCleaner) Run(ctx context.Context) error { return c.loop.Start(ctx) }
 
-func (c *ChunkCleaner) Start(ctx context.Context) error { return c.loop.Start(ctx) }
-
-func (c *ChunkCleaner) Stop(ctx context.Context) error {
+func (c *ChunkCleaner) Shutdown(ctx context.Context) error {
 	return nil
 }
 

@@ -1,56 +1,73 @@
 package main
 
 import (
+	"context"
+	"errors"
 	"log"
+	"log/slog"
+	"os"
+	"syscall"
 	"time"
 
 	// 嵌入 IANA 时区库：leaderboard 结算/retention 的期边界派生依赖
 	// time.LoadLocation；不依赖宿主 /usr/share/zoneinfo（与 cmd/server 同因）。
 	_ "time/tzdata"
 
+	"github.com/deeplooplabs/igniti"
 	"github.com/joho/godotenv"
-	"github.com/lynxland/lynx"
-	lynxzap "github.com/lynxland/lynx/contrib/zap"
 	"github.com/spf13/pflag"
+	"github.com/spf13/viper"
+	"github.com/torchwoodcloud/torchwood/internal/pkg/bootkit"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/config"
+	"github.com/torchwoodcloud/torchwood/pkg/buildinfo"
 )
 
-// 版本元数据：ldflags 由构建脚本注入 lynx 框架级 buildinfo 包（v1.20.0，
-// 唯一注入目标），App 元数据经兜底链自动取值——应用不再显式 WithVersion，
-// commit 修饰串由 buildinfo.Display 语义承接。
+// 版本元数据：ldflags 由构建脚本注入本仓 pkg/buildinfo（Version/Commit/Date）。
 
 func main() {
 	_ = godotenv.Load()
-
-	runner := lynx.NewRunner(func(app lynx.App) error {
-		bootstrap, cleanup, err := wireBootstrap(app)
-		if err != nil {
-			return err
+	if err := run(os.Args[1:]); err != nil {
+		if errors.Is(err, pflag.ErrHelp) {
+			return
 		}
-		// cleanup（关闭 DB/Redis 等底层资源）挂 OnPostStop（lynx v1.10.0）：
-		// 所有服务停止后执行，自带 CleanupTimeout 预算——取代此前 main 里的
-		// 手写超时兜底样板（不能进 OnPreStop：排水/关停期间在途任务还要用
-		// 连接池）。
-		app.OnPostStop(cleanup)
-		bootstrap.Apply(app)
-		return nil
-	},
-		lynx.WithName("Torchwood Worker"),
-		// 版本不显式传入：lynx v1.20.0 兜底链 service.version 配置 →
-		// 编译期 buildinfo.Version（构建脚本 ldflags 注入）自动生效。
-		lynx.WithLoggerProvider(lynxzap.NewLogger),
-		lynx.WithBindFlagsFunc(func(f *pflag.FlagSet) {
-			f.String("config-dir", "./configs", "config file path")
-			// 默认值为空（lynx v1.16.0 级别键契约，同 cmd/server）：非空默认
-			// 会遮蔽配置文件的 logging.level；未传时回退配置文件，缺省 info。
-			f.String("log-level", "", "log level, default info")
-		}),
-		lynx.WithBindConfigFunc(config.NewBindConfigFunc()),
-		// Worker 无需排水窗口（无 LB 摘流，仅消费队列与定时任务），仅需有界关停。
-		lynx.WithShutdownTimeout(30*time.Second),
-	)
-
-	if err := runner.RunE(); err != nil {
 		log.Fatalln(err)
 	}
+}
+
+func run(args []string) error {
+	v, err := config.Load(config.NewFlagSet("worker"), args)
+	if err != nil {
+		return err
+	}
+	lv := new(slog.LevelVar)
+	info := buildinfo.Current()
+	logger, err := bootkit.BuildLogger(v, lv, "Torchwood Worker", info.Display())
+	if err != nil {
+		return err
+	}
+	return runWithConfig(context.Background(), v, logger)
+}
+
+// runWithConfig：Wire 装配 → PreStart 钩子 → igniti.Run 托管全部后台 Unit。
+func runWithConfig(ctx context.Context, v *viper.Viper, logger *slog.Logger) error {
+	asm, cleanup, err := wireApp(v, logger)
+	if err != nil {
+		return err
+	}
+	// cleanup 关闭 DB/Redis 等底层连接池：必须在所有 Unit 停止后执行
+	//（不能先于服务关停掐断在途任务连接池）。
+	defer cleanup()
+
+	if err := bootkit.RunPreStart(ctx, asm.hooks); err != nil {
+		return err
+	}
+
+	// Worker 无需 LB 摘流窗口（仅消费队列与定时任务），仅需有界关停。
+	return igniti.Run(ctx, asm.units,
+		igniti.WithLogger(logger),
+		igniti.WithSignals(os.Interrupt, syscall.SIGTERM),
+		igniti.WithDrainTimeout(0),
+		igniti.WithShutdownTimeout(30*time.Second),
+		igniti.WithCloseTimeout(15*time.Second),
+	)
 }

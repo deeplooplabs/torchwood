@@ -28,14 +28,14 @@
 
 | 键 | 默认 | 说明 |
 |----|------|------|
-| `server.grpc.addr` | 模板 `127.0.0.1:9060` | gRPC 监听地址，仅回环供同进程 gateway 转发。gateway 转发目标由本键推导（保留主机，缺端口补 `127.0.0.1` 与 `9060`）；键完全未配置时 gRPC 监听回落 lynx 内置 `:9090`、gateway 却拨 9060，**生产必须显式配置** |
+| `server.grpc.addr` | 模板 `127.0.0.1:9060` | gRPC 监听地址，仅回环供同进程 gateway 转发。gateway 转发目标由本键推导（保留主机，缺端口补 `127.0.0.1` 与 `9060`）；键完全未配置时 `server.grpc.addr` 为空，**生产必须显式配置** |
 | `server.grpc.timeout` | 30s | gRPC 单请求超时 |
 | `server.http.addr` | 模板 `:9080` | HTTP（gateway + Console SPA + 自定义 handler）监听地址 |
 | `server.http.timeout` | 60s | gateway 侧 `TimeoutHandler` 兜底（`/v1/realtime` 长连接路径不套） |
 | `server.http.public_url` | — | 对外基址；构造 OAuth 回调 URI，并以 `https://` 前缀决定 cookie `Secure` |
 | `server.http.cors.*` | 不启用 | 仅当配置了 `cors` 段才挂 CORS 中间件 |
 | `server.metrics.addr` | `127.0.0.1:9040` | `/metrics` 无鉴权，缺省只听回环 |
-| `server.debug.addr` | `127.0.0.1:6060` | lynx debug 诊断服务（pprof 全端点 + `/healthz` + `/version`），仅 server 进程装配；pprof 暴露内存快照与源码路径，勿映射出容器 |
+| `server.debug.addr` | `127.0.0.1:6060` | debug 诊断服务（pprof + `/healthz` + `/version` + `/loglevel`），仅 server 进程装配；pprof 暴露内存快照与源码路径，勿映射出容器 |
 
 `server.http.cors` 字段：`allow_origins`（精确匹配或 `*`）、`allow_methods`、`allow_headers`、`expose_headers`（落在真实响应上，浏览器才可读）、`allow_credentials`（为 true 时 `*` origin 被剔除并告警；仅随匹配 origin 输出）、`max_age`（秒，>0 才输出）。反射 origin 时必设 `Vary: Origin`；预检统一 204。
 
@@ -92,13 +92,13 @@
 
 ### 1.5 functions
 
-Functions v4（`docs/design/functions-v4.md`）：函数 = endpoint 常驻服务，torchwood 只做路由 / 身份 / 记账 / 投递——执行面（打包 / 构建 / 部署 / 池 / 运行时 / 变量）整体外包（fleetly CLI 或用户自有工具链）。旧 `driver` / `docker` / `fleetly` / `execution` / `dispatcher` / `packer` / `image` / `storage` 段已整体退役（config.proto reserved）：存量 yaml 残留键会被容忍忽略（proto 未知字段语义）。现行四键：
+Functions v4（`docs/design/functions-v4.md`）：函数 = endpoint 常驻服务，torchwood 只做路由 / 身份 / 记账 / 投递——执行面（打包 / 构建 / 部署 / 池 / 运行时 / 变量）整体外包（用户自有部署工具链，如 k8s / docker compose）。旧 `driver` / `docker` / `fleetly` / `execution` / `dispatcher` / `packer` / `image` / `storage` 段已整体退役（config.proto reserved）：存量 yaml 残留键会被容忍忽略（proto 未知字段语义）。现行四键：
 
 **`functions.invoke`**：v4 出站调用面（函数 endpoint 与 webhook 接收方都是用户配置的任意 URL，SSRF 守卫在拨号点强制）：
 
 | 键 | 默认 | 说明 |
 |----|------|------|
-| `allow_private_targets` | false | 放行私网 / 回环 target（ssrfguard `Options.AllowInsecure` 透传）：仅自托管形态下函数与 server 同处可信私网（fleetly 任务网成员挂靠 / k8s Service / 裸机内网）时由运营方显式开启——平台级信任决策，非 per-request 开关；托管形态恒 false |
+| `allow_private_targets` | false | 放行私网 / 回环 target（ssrfguard `Options.AllowInsecure` 透传）：仅自托管形态下函数与 server 同处可信私网（k8s Service / compose 内网 / 裸机内网）时由运营方显式开启——平台级信任决策，非 per-request 开关；托管形态恒 false |
 
 **`functions.trigger`**：`http_ip_per_minute` = 3000。HTTP 触发器公开端点（`/f/{project}/{token}`）的 per-IP 固定窗口限频；独立于全局 300/min 档（微信等回调出口 IP 段集中，沿用全局档会在回调风暴下丢事件）。
 
@@ -137,15 +137,15 @@ Functions v4（`docs/design/functions-v4.md`）：函数 = endpoint 常驻服务
 
 ## 2. 运行时绑定（bind.go）
 
-`internal/pkg/config/bind.go` 的 `ConfigureConfigSource` 在 lynx `ConfigSource`（viper 适配）上装配：
+`internal/pkg/config/bind.go` 直接在 `*viper.Viper` 上装配（无第三方框架包装）：
 
-1. 先调 `lynx.DefaultBindConfigFunc`：处理 `-c/--config`（指定具体文件）、`--config-dir`（搜索目录）与 `--config-type`（缺省 yaml）；两者都未给时把工作目录加入搜索路径。
+1. `config.NewFlagSet(name)` 注册 `-c/--config`（指定具体文件）、`--config-dir`（搜索目录，缺省 `./configs`）与 `--config-type`（缺省 yaml）、`--log-level`（缺省空）；`config.Load` 解析参数并调用 `ConfigureConfigSource`：指定了 `-c` 用 `SetConfigFile`，否则按 `--config-dir` 加入搜索路径（为空时补 `.`）。
 2. `SetEnvPrefix("TORCHWOOD")` + `SetEnvKeyReplacer("." → "_", "-" → "_")` + `AutomaticEnv()`：任意点分键都能被同名环境变量覆盖。
-3. `UnmarshalConfig` 调 `c.Unmarshal(out, lynx.WithEnvForAllKeys())`：按 AppConfig 结构体叶子逐键取值组装（tag 回退链 mapstructure → json → 小写字段名），再经 mapstructure 解码——弱类型转换、duration 字符串、逗号切分的 repeated 字段都在这一层完成；仅在环境变量中设置的键（YAML 无此键）同样参与解码。
+3. `UnmarshalConfig(v, out)` 按 AppConfig 结构体叶子逐键 `v.Get` 取值组装（tag 回退链 mapstructure → json → 小写字段名），再经 mapstructure 解码（`WeaklyTypedInput` + duration/逗号切分钩子）——弱类型转换、duration 字符串、逗号切分的 repeated 字段都在这一层完成；仅在环境变量中设置的键（YAML 无此键）同样参与解码。
 
-两个入口（`cmd/server` / `cmd/worker`）都以 `--config-dir` 默认 `./configs` 注册 flag 并传入 `config.NewBindConfigFunc()`。配置文件不存在不是错误（纯环境变量部署合法）；只有显式指定的 `-c` 文件缺失或 YAML 解析错误才硬失败。
+两个入口（`cmd/server` / `cmd/worker`）都调用 `config.Load(config.NewFlagSet(...), os.Args[1:])`。搜索路径下没有配置文件不是错误（纯环境变量部署合法）；只有显式指定的 `-c` 文件缺失或 YAML 解析错误才硬失败。
 
-`--config-dir` / `--log-level` 两个 flag 经 `BindPFlags` 进配置源；日志级别按 `logging.level`（YAML 键）→ `--log-level` → `log_level` 的优先级链解析，缺省 info。
+`--config-dir` 等 flag 经 `BindPFlags` 进配置源；显式非空 `--log-level` 经 `v.Set("logging.level", lv)` 覆盖。日志级别按 `logging.level`（含 `--log-level` 覆盖与 `TORCHWOOD_LOGGING_LEVEL`）→ `log-level` → `log_level` 的优先级链解析，缺省 info。
 
 ---
 
@@ -191,7 +191,7 @@ MinIO 凭据变量名（`ACCESS_KEY_ID` / `SECRET_ACCESS_KEY`）由字段名直�
 
 ## 4. TORCHWOOD_ENV 与关停排水
 
-`TORCHWOOD_ENV` 与 `TORCHWOOD_SERVER_DRAIN_TIMEOUT` 不在 config.proto 里——lynx 在 `NewRunner` 时就需要排水窗口（早于 YAML 绑定），所以这两个变量在 `internal/pkg/config/runtime_env.go` 中于 Runner 构造前直接从进程环境读取。
+`TORCHWOOD_ENV` 与 `TORCHWOOD_SERVER_DRAIN_TIMEOUT` 不在 config.proto 里——进程启动早期就需要确定排水窗口（早于 YAML 绑定与 `igniti.Run`），所以这两个变量在 `internal/pkg/config/runtime_env.go` 中直接从进程环境读取。
 
 环境归一化（`ParseRuntimeEnv`，大小写/空白容忍）：
 
@@ -200,7 +200,7 @@ MinIO 凭据变量名（`ACCESS_KEY_ID` / `SECRET_ACCESS_KEY`）由字段名直�
 | `development` / `dev` / `local` / `test` | development | 0（跳过排水） |
 | `production` / `prod` / `staging` / 空 / 未知 | production | 30s |
 
-排水窗口仅 **server** 进程设置（`cmd/server/main.go` 传 `WithDrainTimeout(CurrentDrainTimeout())`）：关停时 readiness 先摘流，窗口内等待在途请求收尾，之后才进入 ShutdownTimeout(30s) 与服务 Stop。worker 无 LB 摘流语义，不设排水窗口，仅有界关停（ShutdownTimeout 30s）。
+排水窗口仅 **server** 进程设置（`cmd/server/main.go` 传 `WithDrainTimeout(CurrentDrainTimeout())`）：关停时 readiness 先摘流，窗口内等待在途请求收尾，之后才进入 ShutdownTimeout(30s) 与各 Unit 并发 Shutdown（`igniti.Run` 托管）。worker 无 LB 摘流语义，不设排水窗口（DrainTimeout=0），仅有界关停（ShutdownTimeout 30s）。
 
 `TORCHWOOD_SERVER_DRAIN_TIMEOUT` 配置合法非负 duration（`0s`、`5s`；裸 `0` 有特判）时覆盖默认值，非法或负值回退默认。生产部署应保证容器的 `terminationGracePeriodSeconds ≥ DrainTimeout + ShutdownTimeout(30s) + StopTimeout`。该环境同时影响运行期行为判定：`dev_log_otp` / `dev_log_sms` 的生产禁止即按归一化结果判断。
 
@@ -218,13 +218,12 @@ MinIO 凭据变量名（`ACCESS_KEY_ID` / `SECRET_ACCESS_KEY`）由字段名直�
 
 ```
 godotenv.Load()                            1. 加载 .env（文件不存在则容忍跳过）
-lynx.NewRunner(
-  --config-dir ./configs                   2. 配置目录 flag（默认值）
-  WithBindConfigFunc(config.NewBindConfigFunc())
-                                           3. YAML 搜索路径 + 环境变量绑定（§2）
-  WithDrainTimeout(CurrentDrainTimeout)    4. 仅 server；早于 YAML 绑定求值（§4）
-)
-→ wireBootstrap → NewAppConfig → UnmarshalConfig → 启动校验
+config.Load(NewFlagSet(...), args)         2. 解析 --config-dir（默认 ./configs）/-c/--log-level
+                                           3. YAML 搜索路径 + TORCHWOOD_* 环境变量绑定（§2）
+→ bootkit.BuildLogger(v, levelVar, ...)    4. zap JSON slog（与 debug /loglevel 共享 LevelVar）
+→ wireApp(v, logger, levelVar)             5. Wire 装配（NewAppConfig → UnmarshalConfig → 启动校验）
+→ bootkit.RunPreStart(ctx, hooks)          6. 同步执行启动前钩子（失败即拒绝启动）
+→ igniti.Run(ctx, units, WithDrainTimeout(CurrentDrainTimeout), ...)  7. 仅 server 有排水窗口（§4）
 ```
 
 启动校验按进程而不同（组合根 `NewAppConfig`）：

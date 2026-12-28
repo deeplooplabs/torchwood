@@ -1,14 +1,16 @@
 package runtime
 
 import (
+	"context"
 	"fmt"
+	"log/slog"
 	"time"
 
-	"github.com/lynxland/grpcapi/authz"
-	grpcapiinterceptor "github.com/lynxland/grpcapi/interceptor"
-	"github.com/lynxland/grpcapi/policy"
-	grpcapiserver "github.com/lynxland/grpcapi/server"
-	"github.com/lynxland/lynx"
+	"github.com/deeplooplabs/grpcapi/authz"
+	grpcapiinterceptor "github.com/deeplooplabs/grpcapi/interceptor"
+	"github.com/deeplooplabs/grpcapi/policy"
+	grpcapiserver "github.com/deeplooplabs/grpcapi/server"
+	"github.com/deeplooplabs/igniti"
 	clientv1 "github.com/torchwoodcloud/torchwood/genproto/client/v1"
 	consolev1 "github.com/torchwoodcloud/torchwood/genproto/console/v1"
 	serverv1 "github.com/torchwoodcloud/torchwood/genproto/server/v1"
@@ -27,7 +29,8 @@ import (
 )
 
 func NewGRPCServer(
-	app lynx.App,
+	logger *slog.Logger,
+	h *igniti.Health,
 	cfg *config.AppConfig,
 	validator *auth.Validator,
 	auditRepo audit.Repository,
@@ -83,12 +86,12 @@ func NewGRPCServer(
 	if err != nil {
 		return nil, err
 	}
-	authInterceptor = authInterceptor.WithLogger(app.Logger())
+	authInterceptor = authInterceptor.WithLogger(logger)
 	// M5 C6：auth 拒绝并联审计（拦截器层拒绝到不了 audit 中间件，无双写）。
 	authInterceptor = authInterceptor.WithDenyAuditSink(auditRepo)
 	authzInterceptor, err := authz.NewInterceptor(policySet, nil, authz.Options{
 		OnDecision: authInterceptor.AuthzOnDecision(),
-		Logger:     app.Logger(),
+		Logger:     logger,
 	})
 	if err != nil {
 		return nil, err
@@ -97,7 +100,7 @@ func NewGRPCServer(
 	if err != nil {
 		return nil, fmt.Errorf("parse security.trusted_proxies: %w", err)
 	}
-	auditInterceptor := interceptor.NewAuditInterceptor(auditRepo).WithLogger(app.Logger()).WithTrustedProxies(trustedProxies)
+	auditInterceptor := interceptor.NewAuditInterceptor(auditRepo).WithLogger(logger).WithTrustedProxies(trustedProxies)
 	// clientInfo 换库（grpcapi 阶段 1）：机制本体在 grpcapi/interceptor，配置
 	// 仍以 security.trusted_proxies 注入。上面的 ParseTrustedProxies 保留用于
 	// 启动期报错 + audit 回退路径；库构造器内部按同一规则再解析一次（结果
@@ -110,14 +113,14 @@ func NewGRPCServer(
 	// trusted-proxy 校验后的 IP 与 principal）、audit 之前；复用
 	// domainauth.RateLimiter 端口的 Redis 固定窗口实现。
 	rateLimitInterceptor := interceptor.NewRateLimitInterceptor(rateLimiter, cfg)
-	usageInterceptor := interceptor.NewUsageInterceptor(usageMeter).WithLogger(app.Logger())
+	usageInterceptor := interceptor.NewUsageInterceptor(usageMeter).WithLogger(logger)
 	// 形状校验（protovalidate 注解，09-api-guide §1.6）换库：插在链尾——
 	// audit/usage 之后、handler 之前。校验失败请求与手写校验时期行为
 	// 完全一致（InvalidArgument 审计行照常落库、用量照常计数），只是把
 	// handler 开头的形状检查外提为 proto 声明。
 	validateInterceptor := grpcapiinterceptor.NewValidate()
 
-	// 拦截器链换库装配（lynx 深度集成）：torchwood 自有拦截器按库 Stage
+	// 拦截器链装配：torchwood 自有拦截器按库 Stage
 	// 语义入链（名字/顺序 = 库约定；clientinfo 打头、validate 收尾，
 	// authn 先于 authz 由 server.New 校验）。流式面 = clientInfo/authn/authz
 	//（rateLimit/audit/usage 暂无 stream 实现，与既有装配一致）。
@@ -141,15 +144,15 @@ func NewGRPCServer(
 		return nil, err
 	}
 
-	// gRPC 面装配换库（lynx 深度集成）：server.New 统一装配服务注册、
-	// 拦截器链与启动断言（注册↔策略双向覆盖、extra 冲突、链序），传输层
-	// 生命周期由 grpcAPIService 适配 lynx（listener/排水/健康轮询）。
+	// gRPC 面装配：server.New 统一装配服务注册、拦截器链与启动断言
+	//（注册↔策略双向覆盖、extra 冲突、链序），传输层生命周期由
+	// GRPCAPIService 以 igniti.Unit 形态自管（listener/排水/健康轮询）。
 	// gateway（HTTP 面）维持既有装配：网络拨号到本服务监听地址。
-	apiServer, err := grpcapiserver.New(app.Context(), grpcapiserver.Config{
+	apiServer, err := grpcapiserver.New(context.Background(), grpcapiserver.Config{
 		Policy:      policySet,
 		Services:    apiRegistrations(account, clientDatabases, clientGroups, clientPayments, clientAssets, clientSubscriptions, clientFunctions, clientLeaderboards, clientAnalytics, clientRuntimeVars, health, projects, storage, users, serverAuth, apiKeys, oauthProviders, groups, databases, functions, webhooks, serverPayments, serverAssets, serverSubscriptions, billingService, consoleAuth, adminsService, auditLogsService, serverLeaderboards, consoleLeaderboards, serverAnalytics, serverRunbook, serverRuntimeVars, outboxService),
 		DisableHTTP: true,
-		// 健康面由 grpcAPIService 自注册（lynx 风格轮询聚合）。
+		// 健康面由 GRPCAPIService 自注册（轮询聚合到共享 igniti.Health）。
 		DisableHealth: true,
 		Chain:         chain,
 		// torchwood authn 是自定义 Stage（凭证语义归 torchwood），不经
@@ -158,7 +161,7 @@ func NewGRPCServer(
 		AllowNoCSRF:          true,
 		MaxRecvMsgSize:       8 << 20,
 		TrustedProxies:       cfg.GetSecurity().GetTrustedProxies(),
-		Logger:               app.Logger(),
+		Logger:               logger,
 	})
 	if err != nil {
 		return nil, err
@@ -171,8 +174,7 @@ func NewGRPCServer(
 		return nil, err
 	}
 
-	svc := NewGRPCAPIService("grpc", grpcCfg.GetAddr(), apiServer, gs, checkers.Deps, timeout, app.Logger())
-	return svc, nil
+	return NewGRPCAPIService("grpc", grpcCfg.GetAddr(), gs, h, checkers, timeout, logger)
 }
 
 // apiRegistrations 把业务服务实现登记为 grpcapi Registration（gRPC 注册

@@ -6,8 +6,8 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/lynxland/grpcapi/authz"
-	"github.com/lynxland/grpcapi/policy"
+	"github.com/deeplooplabs/grpcapi/authz"
+	"github.com/deeplooplabs/grpcapi/policy"
 	"google.golang.org/grpc"
 
 	domainauth "github.com/torchwoodcloud/torchwood/internal/domain/auth"

@@ -8,7 +8,7 @@
 #
 # Functions v4（docs/design/functions-v4.md）：函数 = endpoint 常驻服务，
 # torchwood 只做路由/身份/记账/投递——dispatcher/packer 进程与
-# docker.sock 依赖整体退役；函数部署走 fleetly CLI 或用户自有工具链。
+# docker.sock 依赖整体退役；函数部署走用户自有工具链（k8s / compose / 裸机）。
 #
 # 必填环境变量（Dokploy「Environment」或 compose 同目录 .env）见 README.md。
 # 路径约定：本文件内的相对路径均相对本文件所在目录（compose 规范）。

@@ -21,16 +21,16 @@
                       Webhook 接收方（任意 HTTPS 端点）
                                 │ 部署/构建/池/扩缩
                                 ▼
-                      fleetly CLI（参考部署链）/ 用户自有工具链（k8s/裸机）
+                      用户自有工具链（k8s / docker compose / 裸机）
 ```
 
 torchwood 保留的每一块都是 BaaS 本分（路由、身份、记账、投递）；外包的每一块都是 PaaS 机器（打包、构建、镜像、池、冷启动、运行时）。**torchwood 不编排任何工作负载，不持有任何用户代码字节。**
 
 | 能力 | v4 终态 |
 |---|---|
-| 打包/构建/部署 | **零**——fleetly CLI 或用户自有工具链（`functions deploy` / deployments RPC 已退役） |
+| 打包/构建/部署 | **零**——用户自有工具链（`functions deploy` / deployments RPC 已退役） |
 | 执行底座 | **零**——目标恒为常驻服务，无唤醒无保温（dispatcher / 池策略已退役） |
-| 运行时/变量/资源规格 | **零**——归 substrate（fleetly env 与副本数 / k8s HPA / 用户自管；variables RPC 已退役） |
+| 运行时/变量/资源规格 | **零**——归部署侧（部署侧 env 与副本数 / k8s HPA / 用户自管；variables RPC 已退役） |
 | 触发器调度（http/cron/event） | **保留**（语义不变，载体改 endpoint 调用，§5） |
 | 客户端调用面 + twx_ 执行身份 | **保留**（注入通道改签名请求头，§4.2 / §6） |
 | invocation 记账 + 计量 | **保留**（两写骨架 + 幂等/限频/审计三链，§8） |
@@ -94,7 +94,7 @@ const res = await tw.functions.invokeFunction("daily_signin", {
 
 ### 2.4 invocation 记账
 
-每次调用（server / client / 三型触发器）落 `function_invocations` 行：status、response（≤1MiB 截断，`response_truncated` 标记）、status_code、duration_ms、error。**torchwood 只见网关往返结果**——stdout/stderr 已随执行面外包退役，函数日志归 substrate 侧（fleetly logs / 用户服务自管）。
+每次调用（server / client / 三型触发器）落 `function_invocations` 行：status、response（≤1MiB 截断，`response_truncated` 标记）、status_code、duration_ms、error。**torchwood 只见网关往返结果**——stdout/stderr 已随执行面外包退役，函数日志归部署侧（k8s logs / 容器日志 / 用户服务自管）。
 
 ## 3. 调用协议摘要（D1 + D10 双轴）
 
@@ -212,15 +212,14 @@ TS FDK 同时导出 `verify` / `computeSignature` / `verifySignatureHeader`（�
 - 每项形如 `<resource>:<op>`；resource 白名单 = **assets / databases / users / groups / storage / subscriptions / payments**（平台与编排面资源一律拒绝）；op ∈ {read, write}。管理经 `CreateFunction.declared_scopes` / `SetFunctionScopes`（全量替换）；Console 详情页「执行身份 Scopes」卡片同源。
 - scope 门与 API key 完全同构（`PolicySet.AllowsAPIKeyTargets`，含实例寻址语义）；Redis 不可用 = 拒绝（fail-closed）。
 - **数据面语义**：scope 门只是第一层——文档/存储可见性基于角色 `key:function:<function_id>`，使用 `databases:*` / `storage:*` scope 前必须把目标集合/桶 ACL 授予该角色，否则 scope 过门但数据不可见（空结果最难排查）。
-- 函数内平台回访：`functions.NewClient(ctx)`（Go，fail-closed 构造）/ `new Client(ctx.identity)`（TS），`Authorization: Bearer twx_…` 调 Server API；base 取身份投影的 `apiBaseUrl`——**由部署侧注入的 env `TW_API_BASE_URL` 供给**（v4 下 env 归部署侧下发，如 fleetly app env / compose；未注入时 Go 构造即报错、TS 请求期抛错，均指明部署需注入该 env）。限流维度 `api:execution:<project>:<function>`（默认 6000/min）。
+- 函数内平台回访：`functions.NewClient(ctx)`（Go，fail-closed 构造）/ `new Client(ctx.identity)`（TS），`Authorization: Bearer twx_…` 调 Server API；base 取身份投影的 `apiBaseUrl`——**由部署侧注入的 env `TW_API_BASE_URL` 供给**（v4 下 env 归部署侧下发，如 k8s Deployment env / docker compose env；未注入时 Go 构造即报错、TS 请求期抛错，均指明部署需注入该 env）。限流维度 `api:execution:<project>:<function>`（默认 6000/min）。
 
-### 4.3 部署：fleetly CLI 参考路径 / 任意 substrate
+### 4.3 部署：用户自有工具链 / 任意 substrate
 
 v4 彻底 substrate-blind——函数常驻服务就是一个 URL 后面的进程，部署链完全归用户：
 
-- **参考路径（fleetly 托管）**：FDK 常驻服务打成 fleetly app（`fleetly` CLI deploy / compose / build-from-upload），密钥与平台 API base 经部署 env 下发（`TW_FUNCTION_SECRET` + `TW_API_BASE_URL`），把 fleetly 给出的稳定服务 URL 登记为 torchwood 函数的 `target_url`。dogfood 函数即按此路径部署为常驻 app。私网寻址（fleetly 任务网内网服务名解析为 RFC1918 私址）需运营方显式开启 `functions.invoke.allow_private_targets`（平台级信任决策，见 §9）。
-- **任意 substrate**：k8s Deployment + Service、裸机 systemd、Cloud Run——同一条签名 HTTP 协议，torchwood 零感知。
-- 池策略 / 副本数 / 扩缩 / 运行时版本 / 资源规格在**真正拥有它们的地方**配置：fleetly app 副本数、k8s HPA、用户自管。torchwood 不代理任何基础设施旋钮。
+- **通用部署方式**：k8s Deployment + Service、docker compose、裸机 systemd、Cloud Run——同一条签名 HTTP 协议，torchwood 零感知。把 FDK 常驻服务构建为自己的镜像/进程，密钥与平台 API base 经部署 env 下发（`TW_FUNCTION_SECRET` + `TW_API_BASE_URL`），把稳定可路由的服务 URL 登记为 torchwood 函数的 `target_url`。私网寻址（内网服务名解析为 RFC1918 私址）需运营方显式开启 `functions.invoke.allow_private_targets`（平台级信任决策，见 §9）。
+- 副本数 / 扩缩 / 运行时版本 / 资源规格在**真正拥有它们的地方**配置：容器编排副本数、k8s HPA、用户自管。torchwood 不代理任何基础设施旋钮。
 - 常驻即无唤醒：torchwood 不做 0→1 唤醒、不保温、不排队；超时 = 函数记录的 timeout 透传为请求超时，目标过载/失联 = 快速失败。
 
 ### 4.4 本地开发
@@ -345,7 +344,7 @@ torchwood webhooks deliveries get|redeliver <wh-id> <delivery-id>
 | `functions.webhooks.retention` | 投递行保留窗，缺省 168h（7 天） |
 | `functions.webhooks.secret_grace_period` | 签名密钥轮换宽限窗（v2 双签），缺省 24h |
 | `functions.webhooks.max_per_project` | per-project webhook 数上限，缺省 32 |
-| `functions.invoke.allow_private_targets` | 放行私网/回环 target（ssrfguard 拨号点守卫的显式开关）：仅自托管形态函数与 server 同处私网（fleetly 任务网 / k8s Service / 裸机内网）时由运营方开启；托管形态恒 false（默认） |
+| `functions.invoke.allow_private_targets` | 放行私网/回环 target（ssrfguard 拨号点守卫的显式开关）：仅自托管形态函数与 server 同处私网（k8s Service / compose 内网 / 裸机内网）时由运营方开启；托管形态恒 false（默认） |
 
 **SSRF 姿态**：server（sync invoke）与 worker（async/webhook 投递）是出站源；`internal/pkg/ssrfguard` 在拨号点强制（`GuardedHTTPClient`：拒 loopback / private / link-local / unspecified，覆盖云元数据端点；Control 钩子对 connect 时真实 IP 判定——DNS rebinding 天然失效，重定向后拨号同样受控）。用户配置的任意 URL 不放行私网，例外 = 上表 `allow_private_targets` 运营者显式决策。
 
@@ -358,9 +357,9 @@ torchwood webhooks deliveries get|redeliver <wh-id> <delivery-id>
 
 ## 11. 声明边界（v4 不做什么）
 
-- **不构建、不部署、不持有代码**：部署链 = fleetly CLI 或用户自有工具链；torchwood 零用户代码字节、零容器编排（dispatcher/packer/zipstore/runner 全部退役）。
+- **不构建、不部署、不持有代码**：部署链 = 用户自有工具链；torchwood 零用户代码字节、零容器编排（dispatcher/packer/zipstore/runner 全部退役）。
 - **不代理基础设施旋钮**：池策略 / 副本数 / 扩缩 / 运行时版本 / 资源规格归 substrate；scale-to-zero 若要做，是 substrate 在同一 URL 后面自己做的事。
-- **不管理函数环境变量**：env 注入点 = 部署侧（fleetly 下发 / 用户自管）；平台能力访问用执行身份 scopes（§4.2），不要再把长期 API key 放进任何 env。
+- **不管理函数环境变量**：env 注入点 = 部署侧（部署平台下发 / 用户自管）；平台能力访问用执行身份 scopes（§4.2），不要再把长期 API key 放进任何 env。
 - **不做唤醒与保温**：常驻即无唤醒；目标过载/失联快速失败，不排队不熔断重试（webhook/事件轴投递重试除外，§7.2）。
 - 事件订阅 database 段通配后置（当前必须精确 database）；Webhooks 一期为路由级过滤（负载级过滤不做）。
 - 客户端匿名调用未开放（`client_anonymous_allowed` 保留、置 true 显式报错——放开时需叠加按 IP 计数兜底）。

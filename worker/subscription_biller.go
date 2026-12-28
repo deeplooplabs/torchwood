@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/lynxland/lynx"
 	appsubs "github.com/torchwoodcloud/torchwood/internal/app/subscriptions"
 )
 
@@ -37,11 +36,9 @@ func NewSubscriptionBiller(subs *appsubs.Subscriptions, logger *slog.Logger) *Su
 
 func (c *SubscriptionBiller) Name() string { return "subscription-biller" }
 
-func (c *SubscriptionBiller) Init(ctx lynx.AppContext) error { return nil }
+func (c *SubscriptionBiller) Run(ctx context.Context) error { return c.loop.Start(ctx) }
 
-func (c *SubscriptionBiller) Start(ctx context.Context) error { return c.loop.Start(ctx) }
-
-func (c *SubscriptionBiller) Stop(ctx context.Context) error { return nil }
+func (c *SubscriptionBiller) Shutdown(ctx context.Context) error { return nil }
 
 func (c *SubscriptionBiller) runOnce(ctx context.Context) error {
 	n, err := c.subs.RunBillingCycle(ctx, time.Now().UTC())

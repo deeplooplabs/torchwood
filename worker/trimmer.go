@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/lynxland/lynx"
 	domainshared "github.com/torchwoodcloud/torchwood/internal/domain/shared"
 )
 
@@ -37,11 +36,9 @@ func NewStreamTrimmer(queue domainshared.Queue, logger *slog.Logger) *StreamTrim
 
 func (t *StreamTrimmer) Name() string { return "stream-trimmer" }
 
-func (t *StreamTrimmer) Init(ctx lynx.AppContext) error { return nil }
+func (t *StreamTrimmer) Run(ctx context.Context) error { return t.loop.Start(ctx) }
 
-func (t *StreamTrimmer) Start(ctx context.Context) error { return t.loop.Start(ctx) }
-
-func (t *StreamTrimmer) Stop(ctx context.Context) error { return nil }
+func (t *StreamTrimmer) Shutdown(ctx context.Context) error { return nil }
 
 func (t *StreamTrimmer) runOnce(ctx context.Context) error {
 	return t.queue.Trim(ctx, domainshared.QueueFunctionsInvocations, streamTrimMaxLen)

@@ -3,7 +3,7 @@ package contexts
 import (
 	"context"
 
-	"github.com/lynxland/grpcapi/contextx"
+	"github.com/deeplooplabs/grpcapi/contextx"
 )
 
 // ClientInfo captures request metadata useful for session and audit records.

@@ -11,7 +11,7 @@ Torchwood 是一个 **AI/Agent-Native** 的后端即服务（BaaS）平台，使
 - **用户认证**：邮箱注册/登录、JWT access/refresh（含轮换）、会话 Cookie、Email/Phone OTP、OAuth2（Google/GitHub/WeChat）、匿名会话、Magic URL、一次性 JWT、TOTP MFA 与邮箱变更二次确认。
 - **动态文档数据库**：schema-per-database，`_tenant` 隔离、`_acl` 文档级权限（Postgres RLS policy 判定），typed 查询 AST（`pkg/query`，字符串 DSL 仅作客户端糖），支持 keyset 分页、批量操作、字段增量与数组原子更新。
 - **文件存储**：S3/MinIO 兼容，上传/下载/在线预览、缩略图、公开 bucket、HMAC File Token、分片上传与断点续传。
-- **函数（Functions v4）**：函数 = 常驻服务（endpoint target + 独立签名密钥），同步/异步调用（幂等键 + 每用户限频），http/cron/event 三型触发器，invocation 记账；构建/部署归用户自有工具链（如 fleetly CLI）。
+- **函数（Functions v4）**：函数 = 常驻服务（endpoint target + 独立签名密钥），同步/异步调用（幂等键 + 每用户限频），http/cron/event 三型触发器，invocation 记账；构建/部署归用户自有工具链（如 k8s / docker compose）。
 - **Webhooks**：一等公民事件订阅——文档与系统事件按 CloudEvents 1.0 经签名 HTTPS 投递，指数退避重试（约 15 次/24h）、行内 DLQ 与 Redeliver、per-webhook 密钥轮换。
 - **事件分析**：双面事件摄入（端侧会话归因 + 服务端 API Key 代报）、月分区只写存储、小时级预聚合（趋势/留存/维度拆解/用户下钻）、Console 分析区与 TS SDK 批量缓冲器。
 - **Admin Console**：React SPA，嵌入 Go 二进制，路径 `/console/`。
@@ -20,7 +20,7 @@ Torchwood 是一个 **AI/Agent-Native** 的后端即服务（BaaS）平台，使
 
 ### 后端
 
-- Go 1.26.5 · [Lynx](https://github.com/lynxland/lynx) 服务框架 · gRPC + grpc-gateway · [Wire](https://github.com/google/wire) 依赖注入 · [bun](https://github.com/uptrace/bun) ORM · PostgreSQL · Redis · MinIO/S3
+- Go 1.26.5 · [igniti](https://github.com/deeplooplabs/igniti) 生命周期框架 + [grpcapi](https://github.com/deeplooplabs/grpcapi) · gRPC + grpc-gateway · [Wire](https://github.com/google/wire) 依赖注入 · [bun](https://github.com/uptrace/bun) ORM · PostgreSQL · Redis · MinIO/S3
 
 ### 前端
 

@@ -852,10 +852,10 @@
         },
         "target": {
           "$ref": "#/definitions/v1FunctionTarget",
-          "title": "endpoint target（v4 §3 单一 endpoint kind；proto 留 fleetly kind 扩展位\n——仅当需要原生 warm invoke/指标透出时立项，v4 不实现）。"
+          "title": "endpoint target（v4 §3 单一 endpoint kind；proto 留原生托管 kind 扩展位\n——仅当需要原生 warm invoke/指标透出时立项，v4 不实现）。"
         }
       },
-      "title": "Function 是函数视图。v4 target 模型（§3）：执行位置 = endpoint 常驻服务；\n池策略/运行时/资源规格归 substrate（fleetly 副本数 / k8s HPA / 用户自管），\n字段号与名称 retired（见 reserved）。"
+      "title": "Function 是函数视图。v4 target 模型（§3）：执行位置 = endpoint 常驻服务；\n池策略/运行时/资源规格归部署侧（副本数 / k8s HPA / 用户自管），\n字段号与名称 retired（见 reserved）。"
     },
     "v1FunctionSecret": {
       "type": "object",
@@ -1020,7 +1020,7 @@
           "format": "date-time"
         }
       },
-      "title": "Invocation 是一次函数调用记录（v4 §2：Execution 改名——torchwood 只发起\n调用、不执行）。stdout/stderr 已退役：日志归 substrate 侧（fleetly logs /\n用户服务自管），torchwood 只见网关往返结果。"
+      "title": "Invocation 是一次函数调用记录（v4 §2：Execution 改名——torchwood 只发起\n调用、不执行）。stdout/stderr 已退役：日志归部署侧（容器/k8s logs /\n用户服务自管），torchwood 只见网关往返结果。"
     },
     "v1ListFunctionTriggersResponse": {
       "type": "object",

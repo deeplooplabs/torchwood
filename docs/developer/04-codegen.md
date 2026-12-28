@@ -88,7 +88,7 @@ openapiv2 插件的两个选项各自有 CI 测试锁定（`cmd/server/internal/
 protoc -I. --go_out=. --go_opt=paths=source_relative ./config.proto
 ```
 
-产出 `internal/pkg/config/config.pb.go`（仅 message 与 getter，`config.proto` 无 service）。它定义 `AppConfig` 的类型形状，供 `bind.go` 的 `UnmarshalConfig` 把 lynx 配置（YAML + `TORCHWOOD_*` 环境变量，点号路径映射）解码进结构体。改了 `config.proto` 但忘了重新生成，新配置键将无法被环境变量覆盖（目标结构体上没有该字段）。
+产出 `internal/pkg/config/config.pb.go`（仅 message 与 getter，`config.proto` 无 service）。它定义 `AppConfig` 的类型形状，供 `bind.go` 的 `UnmarshalConfig` 把 viper 配置（YAML + `TORCHWOOD_*` 环境变量，点号路径映射）解码进结构体。改了 `config.proto` 但忘了重新生成，新配置键将无法被环境变量覆盖（目标结构体上没有该字段）。
 
 ---
 

@@ -387,9 +387,9 @@ export function FunctionsListPage() {
                 placeholder="https://fn.example.com/my-function"
               />
               <p className="text-xs text-muted-foreground">
-                A function is a resident service (runs the FDK on any substrate — fleetly / k8s /
-                bare metal). Deployment goes through the fleetly CLI or your own toolchain; the
-                platform no longer packages deployments.
+                A function is a resident service (runs the FDK on any substrate — k8s / Cloud Run /
+                bare metal). Deployment goes through your own toolchain; the platform no longer
+                packages deployments.
               </p>
             </div>
             <div className="space-y-2">
@@ -714,7 +714,7 @@ export function FunctionDetailPage() {
               />
               <p className="text-xs text-muted-foreground">
                 Secret changes go through "Rotate signing secret"; pool policy / runtime / resource
-                sizing belong to the deployment side (fleetly replicas / k8s HPA / user-managed).
+                sizing belong to the deployment side (replica count / k8s HPA / user-managed).
               </p>
             </div>
             <div className="space-y-2">

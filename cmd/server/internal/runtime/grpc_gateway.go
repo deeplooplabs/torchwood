@@ -1,29 +1,33 @@
 package runtime
 
 import (
+	"bufio"
 	"context"
+	"log/slog"
 	"net"
 	"net/http"
 	"strings"
 	"time"
 
+	"github.com/deeplooplabs/grpcapi/gateway"
+	"github.com/deeplooplabs/grpcapi/policy"
+	"github.com/deeplooplabs/igniti"
+	ignitihealth "github.com/deeplooplabs/igniti/contrib/builtin/health"
+	ignitihttp "github.com/deeplooplabs/igniti/contrib/builtin/http"
+	ignitiweb "github.com/deeplooplabs/igniti/contrib/web"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
-	"github.com/lynxland/grpcapi/gateway"
-	"github.com/lynxland/grpcapi/policy"
-	"github.com/lynxland/lynx"
-	lynxhttp "github.com/lynxland/lynx/server/http"
 	clientv1 "github.com/torchwoodcloud/torchwood/genproto/client/v1"
 	consolev1 "github.com/torchwoodcloud/torchwood/genproto/console/v1"
 	serverv1 "github.com/torchwoodcloud/torchwood/genproto/server/v1"
 	apirealtime "github.com/torchwoodcloud/torchwood/internal/api/realtime"
 	"github.com/torchwoodcloud/torchwood/internal/api/serverhttp"
-	"github.com/torchwoodcloud/torchwood/internal/infra/health"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/config"
 	"google.golang.org/grpc"
 )
 
+// GRPCGatewayServer 是基于 igniti builtin HTTP Unit 的 gRPC 网关服务。
 type GRPCGatewayServer struct {
-	*lynxhttp.Server
+	*ignitihttp.Unit
 }
 
 // authIncomingHeaderMatcher / authOutgoingHeaderMatcher：入/出站 header
@@ -55,9 +59,9 @@ func outgoingHeaderPolicy(extra string) func(string) (string, bool) {
 }
 
 func NewGRPCGatewayServer(
-	app lynx.App,
+	logger *slog.Logger,
 	cfg *config.AppConfig,
-	checkers *health.Checkers,
+	h *igniti.Health,
 	fileHandler *serverhttp.FileHandler,
 	oauthHandler *serverhttp.OAuthHandler,
 	paymentsHandler *serverhttp.PaymentsHandler,
@@ -65,8 +69,12 @@ func NewGRPCGatewayServer(
 	realtimeHandler *apirealtime.Handler,
 	policySet *policy.Set,
 ) (*GRPCGatewayServer, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	httpCfg := cfg.GetServer().GetHttp()
 	timeout := parseDuration(httpCfg.GetTimeout(), 60*time.Second)
+	ctx := context.Background()
 
 	grpcAddr := cfg.GetServer().GetGrpc().GetAddr()
 
@@ -79,12 +87,9 @@ func NewGRPCGatewayServer(
 		runtime.WithMarshalerOption("application/json", gateway.NewMarshaler()),
 	)
 
-	// 拨号换库（grpcapi 阶段 1）：gateway.Dial = 端点归一（gateway.LocalEndpoint，
-	// 同原 grpcEndpointFromAddr）+ insecure 凭证 + 惰性 grpc.NewClient；整条
-	// gateway 共享一条连接（原先每个 Register*HandlerFromEndpoint 各自惰性
-	// 建连）。转发收包上限补齐为 8MiB（与服务端 MaxRecvMsgSize 对齐；原实现
-	// 未显式设置，>4MiB 的响应会在 gateway 侧被拒）。
-	conn, err := gateway.Dial(app.Context(), grpcAddr, gateway.DialConfig{})
+	// gateway.Dial = 端点归一（gateway.LocalEndpoint）+ insecure 凭证 + 惰性
+	// grpc.NewClient；整条 gateway 共享一条连接。转发收包上限对齐服务端 8MiB。
+	conn, err := gateway.Dial(ctx, grpcAddr, gateway.DialConfig{})
 	if err != nil {
 		return nil, err
 	}
@@ -138,7 +143,7 @@ func NewGRPCGatewayServer(
 		// {var_set_id}——客户端 SDK 轮询入口，必须挂 gateway。
 		registerClient(clientv1.NewRuntimeVarsServiceClient, clientv1.RegisterRuntimeVarsServiceHandlerClient),
 	}
-	if err := gateway.Register(app.Context(), mux, conn, register...); err != nil {
+	if err := gateway.Register(ctx, mux, conn, register...); err != nil {
 		return nil, err
 	}
 
@@ -164,11 +169,23 @@ func NewGRPCGatewayServer(
 	// / 站点首页 landing 页（精确匹配，不影响其余路径的 404 语义）。
 	landingHandler := NewLandingHandler()
 
+	// 健康探针路径与 igniti 内建对齐并保留 torchwood 既有 /healthz/liveness、
+	// /healthz/readiness 契约（readiness 聚合 igniti.Health 检查项并感知摘流状态）。
+	liveness := ignitihealth.LivenessHandler(h)
+	readiness, err := ignitihealth.ReadinessHandler(h)
+	if err != nil {
+		return nil, err
+	}
+
 	// /v1/realtime 是长连接 WebSocket：不套 TimeoutHandler（下放
-	// 握手超时与 ping 滑窗自行管理）；其余路径统一 60s TimeoutHandler
-	// 兜底慢 handler。
+	// 握手超时与 ping 滑窗自行管理）；其余路径统一 TimeoutHandler
+	// 兜底慢 handler；探针路由不套 TimeoutHandler（内部自带检查预算）。
 	var routed http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case r.URL.Path == "/healthz/liveness":
+			liveness.ServeHTTP(w, r)
+		case r.URL.Path == "/healthz/readiness":
+			readiness.ServeHTTP(w, r)
 		case r.URL.Path == "/":
 			landingHandler.ServeHTTP(w, r)
 		case r.URL.Path == "/v1/realtime":
@@ -181,32 +198,84 @@ func NewGRPCGatewayServer(
 	})
 
 	if cors := httpCfg.GetCors(); cors != nil {
-		routed = CORSMiddleware(cors, app.Logger())(routed)
+		routed = CORSMiddleware(cors, logger)(routed)
 	}
 
-	// http.Server 超时（v2 设计 §4.1 锁定）：
-	// - WithTimeout(0) 只清 lynx 默认 60s（否则读写超时打在 net.Conn 上，
-	//   Hijack 之后 WS 连接约 60s 被杀，ping 无法重置一次性 deadline）；
-	// - WithServerOptions 在内部赋值之后执行，覆盖为
-	//   ReadTimeout=0 / WriteTimeout=0 / ReadHeaderTimeout=10s（保留
-	//   慢握手 / Slowloris 上限）。
-	return &GRPCGatewayServer{lynxhttp.NewServer(routed,
-		lynxhttp.WithAddr(httpCfg.GetAddr()),
-		lynxhttp.WithTimeout(0),
-		lynxhttp.WithServerOptions(func(s *http.Server) {
-			s.ReadTimeout = 0
-			s.WriteTimeout = 0
-			s.ReadHeaderTimeout = 10 * time.Second
-		}),
-		// Recovery 声明在最外层：gateway 转发/自定义 handler/Console SPA
-		// 任一环节 panic 都被恢复为 500 + 统一 JSON 错误体，不拖垮进程。
-		lynxhttp.WithMiddleware(lynxhttp.Recovery()),
-		// /healthz/readiness 依赖 checkers（任一失败 503）；请求日志为
-		// Debug 级（lynx requestlog），需 --log-level debug 可见。
-		lynxhttp.WithHealthCheckers(func() []lynx.Checker { return checkers.Deps() }),
-		lynxhttp.WithLogger(app.Logger()),
-		lynxhttp.WithRequestLog(true),
-	)}, nil
+	// 最外层 Recovery（panic → 500 JSON Problem + 堆栈日志），内层 Debug 级
+	// 访问日志（仅路径不含 query，避免 OAuth code 外泄；默认 info 级别下静默）。
+	chained := ignitiweb.Chain(routed,
+		gatewayAccessLog(logger),
+		ignitiweb.Recover(logger),
+	)
+
+	// ReadTimeout / WriteTimeout 保持 0（保护 WS Hijack 与大文件上传下载），
+	// ReadHeaderTimeout 10s（防 Slowloris）。
+	srv, err := ignitiweb.NewServer(chained)
+	if err != nil {
+		return nil, err
+	}
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", httpCfg.GetAddr())
+	if err != nil {
+		return nil, err
+	}
+	return &GRPCGatewayServer{ignitihttp.New(srv, ln)}, nil
+}
+
+// gatewayAccessLog 输出 Debug 级请求访问日志（状态 >=500 时升 Error）；
+// 跳过健康探针与 WebSocket 长连接（探针防刷屏，WS 不经额外 writer 包装）。
+func gatewayAccessLog(logger *slog.Logger) ignitiweb.Middleware {
+	return func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.HasPrefix(r.URL.Path, "/healthz/") || r.URL.Path == "/v1/realtime" {
+				next.ServeHTTP(w, r)
+				return
+			}
+			start := time.Now()
+			rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+			next.ServeHTTP(rec, r)
+			lvl := slog.LevelDebug
+			if rec.status >= 500 {
+				lvl = slog.LevelError
+			}
+			logger.LogAttrs(r.Context(), lvl, "http request",
+				slog.String("method", r.Method),
+				slog.String("path", r.URL.Path),
+				slog.Int("status", rec.status),
+				slog.Duration("duration", time.Since(start)),
+			)
+		})
+	}
+}
+
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+	wrote  bool
+}
+
+func (r *statusRecorder) WriteHeader(code int) {
+	if !r.wrote {
+		r.status = code
+		r.wrote = true
+	}
+	r.ResponseWriter.WriteHeader(code)
+}
+
+func (r *statusRecorder) Write(p []byte) (int, error) {
+	if !r.wrote {
+		r.wrote = true
+	}
+	return r.ResponseWriter.Write(p)
+}
+
+func (r *statusRecorder) Unwrap() http.ResponseWriter { return r.ResponseWriter }
+
+func (r *statusRecorder) Flush() {
+	_ = http.NewResponseController(r.ResponseWriter).Flush()
+}
+
+func (r *statusRecorder) Hijack() (net.Conn, *bufio.ReadWriter, error) {
+	return http.NewResponseController(r.ResponseWriter).Hijack()
 }
 
 // registerClient 以闭包适配 genproto 生成的 New*Client + Register*HandlerClient

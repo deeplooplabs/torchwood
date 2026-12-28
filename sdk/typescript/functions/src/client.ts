@@ -126,7 +126,7 @@ export class Client {
   private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
     if (!this.base) {
       throw new Error(
-        "functions.Client: identity.apiBaseUrl is empty — 部署侧需注入 env TW_API_BASE_URL（v4 平台 API base 由部署侧下发，如 fleetly app env / compose）"
+        "functions.Client: identity.apiBaseUrl is empty — 部署侧需注入 env TW_API_BASE_URL（v4 平台 API base 由部署侧下发，如 k8s env / docker compose env）"
       );
     }
     if (!this.token) {

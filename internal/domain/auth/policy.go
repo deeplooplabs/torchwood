@@ -6,7 +6,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/lynxland/grpcapi/policy"
+	"github.com/deeplooplabs/grpcapi/policy"
 )
 
 // 本文件是授权策略的 domain 断言层（项目主权）：从 *policy.Set（规范树，

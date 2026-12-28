@@ -45,7 +45,7 @@ func NewHTTPInvoker(client *http.Client) *HTTPInvoker {
 //
 // allowPrivateTargets 放行私网/回环 target（2026-10-15 私网 target 勘误，
 // 配置 functions.invoke.allow_private_targets）：自托管形态下函数与 server
-// 同处私网（fleetly 任务网成员挂靠 / k8s Service / 裸机内网）时由运营方
+// 同处私网（k8s Service / compose 内网 / 裸机内网）时由运营方
 // 显式开启——平台级信任决策，非 per-request 开关；托管形态恒 false（默认）。
 func NewGuardedInvokerClient(allowPrivateTargets bool) *http.Client {
 	return ssrfguard.NewClient(ssrfguard.Options{AllowInsecure: allowPrivateTargets})

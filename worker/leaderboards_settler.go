@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/lynxland/lynx"
 	"github.com/prometheus/client_golang/prometheus"
 	appleaderboards "github.com/torchwoodcloud/torchwood/internal/app/leaderboards"
 )
@@ -56,11 +55,9 @@ func NewLeaderboardsSettler(lb *appleaderboards.Leaderboards, logger *slog.Logge
 
 func (s *LeaderboardsSettler) Name() string { return "leaderboards-settler" }
 
-func (s *LeaderboardsSettler) Init(ctx lynx.AppContext) error { return nil }
+func (s *LeaderboardsSettler) Run(ctx context.Context) error { return s.loop.Start(ctx) }
 
-func (s *LeaderboardsSettler) Start(ctx context.Context) error { return s.loop.Start(ctx) }
-
-func (s *LeaderboardsSettler) Stop(ctx context.Context) error { return nil }
+func (s *LeaderboardsSettler) Shutdown(ctx context.Context) error { return nil }
 
 func (s *LeaderboardsSettler) runOnce(ctx context.Context) error {
 	stats, err := s.leaderboards.SettleDueStats(ctx)

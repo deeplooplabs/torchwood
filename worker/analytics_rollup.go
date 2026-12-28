@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/lynxland/lynx"
 	"github.com/prometheus/client_golang/prometheus"
 	appanalytics "github.com/torchwoodcloud/torchwood/internal/app/analytics"
 )
@@ -61,11 +60,9 @@ func NewAnalyticsRollupWorker(rollup *appanalytics.Rollup, logger *slog.Logger) 
 
 func (w *AnalyticsRollupWorker) Name() string { return "analytics-rollup" }
 
-func (w *AnalyticsRollupWorker) Init(ctx lynx.AppContext) error { return nil }
+func (w *AnalyticsRollupWorker) Run(ctx context.Context) error { return w.loop.Start(ctx) }
 
-func (w *AnalyticsRollupWorker) Start(ctx context.Context) error { return w.loop.Start(ctx) }
-
-func (w *AnalyticsRollupWorker) Stop(ctx context.Context) error { return nil }
+func (w *AnalyticsRollupWorker) Shutdown(ctx context.Context) error { return nil }
 
 func (w *AnalyticsRollupWorker) runOnce(ctx context.Context) error {
 	started := time.Now()

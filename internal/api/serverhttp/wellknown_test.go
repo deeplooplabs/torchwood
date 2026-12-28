@@ -7,9 +7,9 @@ import (
 	"strings"
 	"testing"
 
+	grpcapiv1 "github.com/deeplooplabs/grpcapi/genproto/grpcapi/v1"
+	"github.com/deeplooplabs/grpcapi/policy"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
-	grpcapiv1 "github.com/lynxland/grpcapi/genproto/grpcapi/v1"
-	"github.com/lynxland/grpcapi/policy"
 	"github.com/stretchr/testify/require"
 	serverv1 "github.com/torchwoodcloud/torchwood/genproto/server/v1"
 	sharedv1 "github.com/torchwoodcloud/torchwood/genproto/shared/v1"

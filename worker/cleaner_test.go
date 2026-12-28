@@ -37,7 +37,7 @@ func TestChunkCleaner_TickerTriggersCleanup(t *testing.T) {
 	c.loop.interval = 20 * time.Millisecond
 
 	done := make(chan error, 1)
-	go func() { done <- c.Start(ctx) }()
+	go func() { done <- c.Run(ctx) }()
 
 	// 等待至少 3 次调用（delay 0 立即 + ticker 周期）。
 	deadline := time.Now().Add(2 * time.Second)
@@ -67,7 +67,7 @@ func TestChunkCleaner_FailureIsLoggedNotFatal(t *testing.T) {
 	c.loop.interval = 10 * time.Millisecond
 
 	done := make(chan error, 1)
-	go func() { done <- c.Start(ctx) }()
+	go func() { done <- c.Run(ctx) }()
 
 	deadline := time.Now().Add(1 * time.Second)
 	for fake.calls.Load() < 3 && time.Now().Before(deadline) {
