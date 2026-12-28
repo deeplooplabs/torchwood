@@ -4,12 +4,12 @@ deps:
   - name: buf.build/bufbuild/protovalidate
     commit: 511051f7f4374c3ca873b53ae68a9288
     digest: b5:a4a2d4d808a25984cced60769c822c5d496ef0b740f56ac0c9e6b97aaa25b86a9332a00ffd74e0cd202be29e91bd3edfb0bf2ba4dacfe48ff2d8217f9986e3c8
+  - name: buf.build/deeplooplabs/grpcapi
+    commit: ce6edb564cfa4449a39ee3eb68bbf9e6
+    digest: b5:c0c2a9b6cd8cb74d075d9e8549c4e476e01558c045e06b780bf5150c0362f59ede3b9dfdf1ad5f423f406b45804f96dc921a872cad7bccdd0e39c45481746232
   - name: buf.build/googleapis/googleapis
     commit: 8ac61b9e502343289c8c42b17aa5b245
     digest: b5:0318e73c2dec49c5742f0c119642a5cb7fcd9e2d5200a2b478bc1efd93f7aaa06d5431f5e1e5713095101fc990b026a806fa429af80432ec8d1ceefbe07bb817
   - name: buf.build/grpc-ecosystem/grpc-gateway
     commit: 89be2984f4584fcaa40f0157c2bbc61a
     digest: b5:0e09bfc40a544b9bb1c71b1dd491d99305d64ed0e84b87dd1c66bba92f1ff6391059ca037c12b179da1f4712fdd11831d3662c3f36512d5b141d72b22a198e59
-  - name: buf.build/lynxland/grpcapi
-    commit: 56b0477beb5b42179f1e224e99c94e53
-    digest: b5:c8996da3c3cbd9744575485696b1c84385e370ee9c366ef7f0c58f510101cc5149ce79a540a910e0a6ff655c1d4157f14a7094395542390c036087439d173dab

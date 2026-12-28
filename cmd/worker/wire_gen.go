@@ -7,8 +7,8 @@
 package main
 
 import (
-	"github.com/lynxland/lynx"
-	"github.com/lynxland/lynx/boot"
+	"github.com/deeplooplabs/igniti"
+	"github.com/spf13/viper"
 	"github.com/torchwoodcloud/torchwood/internal/app/analytics"
 	"github.com/torchwoodcloud/torchwood/internal/app/assets"
 	billing2 "github.com/torchwoodcloud/torchwood/internal/app/billing"
@@ -30,6 +30,7 @@ import (
 	"github.com/torchwoodcloud/torchwood/internal/infra/webhooks"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/bootkit"
 	"github.com/torchwoodcloud/torchwood/worker"
+	"log/slog"
 )
 
 import (
@@ -38,32 +39,24 @@ import (
 
 // Injectors from wire.go:
 
-func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
-	appConfig, err := NewAppConfig(app)
+func wireApp(v *viper.Viper, logger *slog.Logger) (*workerAssembly, func(), error) {
+	appConfig, err := NewAppConfig(v, logger)
 	if err != nil {
 		return nil, nil, err
 	}
-	logger := bootkit.NewLogger(app)
+	httpInvoker := functions.NewInvoker(appConfig)
+	client := webhooks.NewGuardedDeliveryClient()
+	httpNotifier := webhooks.NewNotifier(client)
 	dataClients, cleanup, err := clients.NewDataClients(appConfig, logger)
 	if err != nil {
 		return nil, nil, err
 	}
 	database := clients.NewDatabase(dataClients)
-	repository := bunrepo.NewProjectRepository(database)
-	grantsReconcileHook := NewGrantsReconcileHook()
-	scaleMetricsHook := NewScaleMetricsHook()
-	schemaReconcileHook := NewSchemaReconcileHook()
-	preStartHooks := bootkit.NewPreStarts(repository, database, logger, grantsReconcileHook, scaleMetricsHook, schemaReconcileHook)
-	drainHooks := bootkit.NewDrains()
-	preStopHooks := bootkit.NewPreStops()
-	postStopHooks := bootkit.NewPostStops()
-	httpInvoker := functions.NewInvoker(appConfig)
-	client := webhooks.NewGuardedDeliveryClient()
-	httpNotifier := webhooks.NewNotifier(client)
 	functionRepo := bunrepo.NewFunctionRepository(database)
 	redisClient := clients.NewRedis(dataClients)
 	sharedQueue := queue.NewRedisQueue(redisClient)
 	redisCounter := billing.NewRedisCounter(redisClient)
+	repository := bunrepo.NewProjectRepository(database)
 	redisExecutionTokenService := functions.NewRedisExecutionTokenService(redisClient)
 	triggerRepo := bunrepo.NewFunctionTriggerRepository(database)
 	clientQuotaLimiter := functions.NewClientQuotaLimiter(redisClient)
@@ -80,8 +73,8 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 	uploadSessionStore := storage.NewRedisUploadSessionStore(redisClient)
 	bucketRepository := bunrepo.NewBucketRepository(database)
 	fileRepository := bunrepo.NewFileRepository(database)
-	v := NewStorageOptions()
-	storageStorage := storage2.NewStorage(appConfig, repository, objectStore, uploadSessionStore, bucketRepository, fileRepository, v...)
+	v2 := NewStorageOptions()
+	storageStorage := storage2.NewStorage(appConfig, repository, objectStore, uploadSessionStore, bucketRepository, fileRepository, v2...)
 	chunkCleaner := worker.NewChunkCleaner(storageStorage, logger)
 	streamTrimmer := worker.NewStreamTrimmer(sharedQueue, logger)
 	realtimeTransport := realtime.NewStreamTransport(redisClient)
@@ -126,10 +119,23 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 	analyticsRollupWorker := worker.NewAnalyticsRollupWorker(rollup, logger)
 	maintenance := analytics.NewMaintenanceFromConfig(appConfig, analyticsWorkerRepository, analyticsWorkerRepository, repository, logger)
 	analyticsMaintenanceWorker := worker.NewAnalyticsMaintenanceWorker(maintenance, logger)
-	v2 := NewComponents(workerWorker, chunkCleaner, streamTrimmer, runnerService, paymentCloser, assetExpirer, subscriptionBiller, usageRollupWorker, leaderboardsCleaner, leaderboardsSettler, analyticsRollupWorker, analyticsMaintenanceWorker)
-	v3 := bootkit.NewComponentBuilders()
-	bootstrap := boot.New(preStartHooks, drainHooks, preStopHooks, postStopHooks, v2, v3)
-	return bootstrap, func() {
+	v3 := NewComponents(workerWorker, chunkCleaner, streamTrimmer, runnerService, paymentCloser, assetExpirer, subscriptionBiller, usageRollupWorker, leaderboardsCleaner, leaderboardsSettler, analyticsRollupWorker, analyticsMaintenanceWorker)
+	grantsReconcileHook := NewGrantsReconcileHook()
+	scaleMetricsHook := NewScaleMetricsHook()
+	schemaReconcileHook := NewSchemaReconcileHook()
+	preStartHooks := bootkit.NewPreStarts(repository, database, logger, grantsReconcileHook, scaleMetricsHook, schemaReconcileHook)
+	mainWorkerAssembly := &workerAssembly{
+		units: v3,
+		hooks: preStartHooks,
+	}
+	return mainWorkerAssembly, func() {
 		cleanup()
 	}, nil
+}
+
+// wire.go:
+
+type workerAssembly struct {
+	units []igniti.Unit
+	hooks bootkit.PreStartHooks
 }

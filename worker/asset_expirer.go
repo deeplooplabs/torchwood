@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/lynxland/lynx"
 	appassets "github.com/torchwoodcloud/torchwood/internal/app/assets"
 )
 
@@ -36,11 +35,9 @@ func NewAssetExpirer(assets *appassets.Assets, logger *slog.Logger) *AssetExpire
 
 func (c *AssetExpirer) Name() string { return "asset-expirer" }
 
-func (c *AssetExpirer) Init(ctx lynx.AppContext) error { return nil }
+func (c *AssetExpirer) Run(ctx context.Context) error { return c.loop.Start(ctx) }
 
-func (c *AssetExpirer) Start(ctx context.Context) error { return c.loop.Start(ctx) }
-
-func (c *AssetExpirer) Stop(ctx context.Context) error { return nil }
+func (c *AssetExpirer) Shutdown(ctx context.Context) error { return nil }
 
 func (c *AssetExpirer) runOnce(ctx context.Context) error {
 	n, err := c.assets.ExpireDue(ctx, time.Now().UTC())

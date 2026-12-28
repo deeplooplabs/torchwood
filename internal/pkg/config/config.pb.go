@@ -1991,8 +1991,8 @@ func (x *Functions_Webhooks) GetMaxPerProject() int32 {
 type Functions_Invoke struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// 放行私网/回环 target（ssrfguard Options.AllowInsecure 透传，2026-10-15
-	// 私网 target 勘误）：仅自托管形态下函数与 server 同处私网（fleetly
-	// 任务网成员挂靠 / k8s Service / 裸机内网）时由运营方显式开启——平台级
+	// 私网 target 勘误）：仅自托管形态下函数与 server 同处私网（k8s
+	// Service / compose 内网 / 裸机内网）时由运营方显式开启——平台级
 	// 信任决策，非 per-request 开关；托管形态恒 false（默认）。
 	// env: TORCHWOOD_FUNCTIONS_INVOKE_ALLOW_PRIVATE_TARGETS
 	AllowPrivateTargets bool `protobuf:"varint,1,opt,name=allow_private_targets,json=allowPrivateTargets,proto3" json:"allow_private_targets,omitempty"`

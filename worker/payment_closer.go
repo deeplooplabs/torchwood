@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/lynxland/lynx"
 	apppayments "github.com/torchwoodcloud/torchwood/internal/app/payments"
 )
 
@@ -38,11 +37,9 @@ func NewPaymentCloser(payments *apppayments.Payments, logger *slog.Logger) *Paym
 
 func (c *PaymentCloser) Name() string { return "payment-closer" }
 
-func (c *PaymentCloser) Init(ctx lynx.AppContext) error { return nil }
+func (c *PaymentCloser) Run(ctx context.Context) error { return c.loop.Start(ctx) }
 
-func (c *PaymentCloser) Start(ctx context.Context) error { return c.loop.Start(ctx) }
-
-func (c *PaymentCloser) Stop(ctx context.Context) error { return nil }
+func (c *PaymentCloser) Shutdown(ctx context.Context) error { return nil }
 
 func (c *PaymentCloser) runOnce(ctx context.Context) error {
 	closed, err := c.payments.CloseExpiredOrders(ctx, time.Now())

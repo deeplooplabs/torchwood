@@ -1,12 +1,12 @@
 package runtime
 
 import (
-	"github.com/lynxland/grpcapi/policy"
+	"github.com/deeplooplabs/grpcapi/policy"
 
 	"context"
 	"testing"
 
-	grpcapiinterceptor "github.com/lynxland/grpcapi/interceptor"
+	grpcapiinterceptor "github.com/deeplooplabs/grpcapi/interceptor"
 	"github.com/stretchr/testify/require"
 	domainauth "github.com/torchwoodcloud/torchwood/internal/domain/auth"
 	"google.golang.org/grpc"

@@ -5,9 +5,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/lynxland/grpcapi/policy"
-	"github.com/lynxland/grpcapi/policy/scope"
-	"github.com/lynxland/grpcapi/principal"
+	"github.com/deeplooplabs/grpcapi/policy"
+	"github.com/deeplooplabs/grpcapi/policy/scope"
+	"github.com/deeplooplabs/grpcapi/principal"
 	"github.com/torchwoodcloud/torchwood/internal/domain/shared"
 	"google.golang.org/protobuf/reflect/protoreflect"
 )

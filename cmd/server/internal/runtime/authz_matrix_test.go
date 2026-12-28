@@ -7,8 +7,8 @@ import (
 	"log/slog"
 	"testing"
 
-	"github.com/lynxland/grpcapi/authz"
-	"github.com/lynxland/grpcapi/policy"
+	"github.com/deeplooplabs/grpcapi/authz"
+	"github.com/deeplooplabs/grpcapi/policy"
 
 	"github.com/stretchr/testify/require"
 	"github.com/torchwoodcloud/torchwood/internal/api/interceptor"

@@ -5,7 +5,7 @@ import (
 	"net"
 	"testing"
 
-	grpcapiinterceptor "github.com/lynxland/grpcapi/interceptor"
+	grpcapiinterceptor "github.com/deeplooplabs/grpcapi/interceptor"
 	"github.com/stretchr/testify/require"
 	"github.com/torchwoodcloud/torchwood/internal/api/interceptor"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/contexts"

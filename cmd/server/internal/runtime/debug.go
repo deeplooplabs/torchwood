@@ -1,25 +1,74 @@
 package runtime
 
 import (
-	lynxdebug "github.com/lynxland/lynx/debug"
+	"context"
+	"encoding/json"
+	"log/slog"
+	"net"
+	"net/http"
+	"runtime"
+
+	ignitidebug "github.com/deeplooplabs/igniti/contrib/builtin/debug"
+	ignitihttp "github.com/deeplooplabs/igniti/contrib/builtin/http"
+	ignitiweb "github.com/deeplooplabs/igniti/contrib/web"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/config"
+	"github.com/torchwoodcloud/torchwood/pkg/buildinfo"
 )
 
-// NewDebugServer 装配 lynx/debug 运维诊断服务（pprof 全端点 + /healthz +
-// /version + /loglevel）。仅 server 进程装配；logger 走 WithLoggerProvider
-// 定制后（lynx v1.16.0）/loglevel 返回 501（框架不再代理用户 logger 的
-// 级别），可用面是 pprof 与 /version。
+const defaultDebugAddr = "127.0.0.1:6060"
+
+// DebugServer 是运维诊断 HTTP Unit（实现 igniti.Unit）。
+type DebugServer struct {
+	*ignitihttp.Unit
+}
+
+// NewDebugServer 装配运维诊断服务：pprof 端点与 /loglevel 复用 igniti builtin
+// debug Handler（共享 logger 的 *slog.LevelVar，/loglevel 实时生效），并保留
+// torchwood 既有的 /healthz 探活与 /version 完整字段（version/commit/date/go/os/arch）。
 //
-// 地址沿用 metrics 的回环缺省（127.0.0.1:6060）：pprof 暴露内存快照与
-// 源码路径，生产只在容器内网命名空间可达（docker exec / SSH 转发诊断），
-// 不进 compose ports 映射。
-//
-// /version 直读 lynx 框架级 buildinfo 包（v1.20.0，ldflags 唯一注入目标，
-// 与 /v1/server/health/version 同源同值）——构建脚本注入即生效，无需桥接。
-func NewDebugServer(cfg *config.AppConfig) *lynxdebug.Service {
+// 地址缺省 127.0.0.1:6060（仅本机回环）：pprof 暴露内存快照与源码路径，生产只
+// 在容器内网命名空间可达（docker exec / SSH 转发诊断），不进 compose ports 映射。
+func NewDebugServer(cfg *config.AppConfig, lv *slog.LevelVar, info buildinfo.BuildInfo) (*DebugServer, error) {
 	addr := cfg.GetServer().GetDebug().GetAddr()
 	if addr == "" {
-		addr = lynxdebug.DefaultAddr
+		addr = defaultDebugAddr
 	}
-	return lynxdebug.NewService(lynxdebug.WithAddr(addr))
+	dbg := ignitidebug.New(ignitidebug.WithLevelVar(lv))
+	mux := http.NewServeMux()
+	mux.Handle("/loglevel", dbg)
+	mux.Handle("/debug/pprof/", dbg)
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})
+	mux.HandleFunc("GET /version", func(w http.ResponseWriter, _ *http.Request) {
+		version, commit, date := info.Version, info.Commit, info.Date
+		if version == "" {
+			version = "dev"
+		}
+		if commit == "" {
+			commit = "unknown"
+		}
+		if date == "" {
+			date = "unknown"
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"version": version,
+			"commit":  commit,
+			"date":    date,
+			"go":      runtime.Version(),
+			"os":      runtime.GOOS,
+			"arch":    runtime.GOARCH,
+		})
+	})
+
+	srv, err := ignitiweb.NewServer(mux)
+	if err != nil {
+		return nil, err
+	}
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	return &DebugServer{ignitihttp.New(srv, ln)}, nil
 }

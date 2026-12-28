@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/lynxland/lynx"
 	appleaderboards "github.com/torchwoodcloud/torchwood/internal/app/leaderboards"
 )
 
@@ -38,11 +37,9 @@ func NewLeaderboardsCleaner(lb *appleaderboards.Leaderboards, logger *slog.Logge
 
 func (c *LeaderboardsCleaner) Name() string { return "leaderboards-cleaner" }
 
-func (c *LeaderboardsCleaner) Init(ctx lynx.AppContext) error { return nil }
+func (c *LeaderboardsCleaner) Run(ctx context.Context) error { return c.loop.Start(ctx) }
 
-func (c *LeaderboardsCleaner) Start(ctx context.Context) error { return c.loop.Start(ctx) }
-
-func (c *LeaderboardsCleaner) Stop(ctx context.Context) error { return nil }
+func (c *LeaderboardsCleaner) Shutdown(ctx context.Context) error { return nil }
 
 func (c *LeaderboardsCleaner) runOnce(ctx context.Context) error {
 	n, err := c.leaderboards.PruneExpiredPeriods(ctx)

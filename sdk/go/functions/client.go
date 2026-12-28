@@ -31,7 +31,7 @@ func NewClient(ctx context.Context) (*Client, error) {
 		return nil, errors.New("functions: NewClient: no execution identity in ctx（经 functions.NewServer / Listen 服务的请求自带身份；测试可 functions.WithIdentity 手工注入）")
 	}
 	if id.APIBaseURL == "" {
-		return nil, errors.New("functions: NewClient: platform api base is empty — 部署侧需注入 env TW_API_BASE_URL（v4 下 env 归部署侧下发，如 fleetly app env / compose）")
+		return nil, errors.New("functions: NewClient: platform api base is empty — 部署侧需注入 env TW_API_BASE_URL（v4 下 env 归部署侧下发，如 k8s env / docker compose env）")
 	}
 	return &Client{
 		baseURL: strings.TrimRight(id.APIBaseURL, "/"),

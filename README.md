@@ -11,7 +11,7 @@ Torchwood is an **AI/Agent-Native** Backend-as-a-Service built with Go, PostgreS
 - **Auth**: email/password, JWT access/refresh with rotation, session cookies, Email/Phone OTP, OAuth2 (Google/GitHub/WeChat), anonymous sessions, Magic URL, one-time JWT, TOTP MFA and email-change confirmation.
 - **Database**: schema-per-database, `_tenant` isolation, `_acl` document permissions enforced by Postgres RLS policies, typed query AST (`pkg/query`; a string DSL as client-side sugar), keyset pagination, bulk ops, increments and array updates.
 - **Storage**: S3/MinIO-compatible, upload/download/view, thumbnails, public buckets, HMAC file tokens, chunked resumable upload.
-- **Functions**: resident-service functions (endpoint target + per-function signing secret), sync/async invocation with idempotency and per-user rate limits, http/cron/event triggers, invocation records; deployment/build outsourced to your own toolchain (e.g. fleetly CLI).
+- **Functions**: resident-service functions (endpoint target + per-function signing secret), sync/async invocation with idempotency and per-user rate limits, http/cron/event triggers, invocation records; deployment/build outsourced to your own toolchain (e.g. k8s / docker compose).
 - **Webhooks**: first-class event subscriptions — document & system events delivered as CloudEvents 1.0 over signed HTTPS, exponential-backoff retries (~15 attempts / 24h), in-place DLQ with Redeliver, per-webhook HMAC secret rotation.
 - **Analytics**: dual-face event ingestion (client-side session attribution + server-side API-key reporting), monthly-partitioned append-only storage, hourly pre-aggregation (trends/retention/breakdown/user drill-down), a Console analytics section and a TypeScript SDK batching buffer.
 - **Console**: React SPA embedded in the Go binary at `/console/`.
@@ -20,7 +20,7 @@ Torchwood is an **AI/Agent-Native** Backend-as-a-Service built with Go, PostgreS
 
 ### Backend
 
-- Go 1.26.5 · [Lynx](https://github.com/lynxland/lynx) (service framework) · gRPC + grpc-gateway · [Wire](https://github.com/google/wire) DI · [bun](https://github.com/uptrace/bun) ORM · PostgreSQL · Redis · MinIO/S3
+- Go 1.26.5 · [igniti](https://github.com/deeplooplabs/igniti) (lifecycle/framework) + [grpcapi](https://github.com/deeplooplabs/grpcapi) · gRPC + grpc-gateway · [Wire](https://github.com/google/wire) DI · [bun](https://github.com/uptrace/bun) ORM · PostgreSQL · Redis · MinIO/S3
 
 ### Frontend
 

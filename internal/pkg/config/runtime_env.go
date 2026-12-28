@@ -6,7 +6,7 @@ import (
 	"time"
 )
 
-// 运行时环境（TORCHWOOD_ENV）与排水窗口。Lynx 在 NewRunner 时就要 DrainTimeout
+// 运行时环境（TORCHWOOD_ENV）与排水窗口。进程启动早期即需确定 DrainTimeout
 // （早于 YAML 绑定），因此这两项只从进程环境读取，不进 config.proto。
 const (
 	EnvVarRuntime      = "TORCHWOOD_ENV"

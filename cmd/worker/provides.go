@@ -4,9 +4,9 @@ import (
 	"errors"
 	"log/slog"
 
+	"github.com/deeplooplabs/igniti"
 	"github.com/google/wire"
-	"github.com/lynxland/lynx"
-	"github.com/lynxland/lynx/boot"
+	"github.com/spf13/viper"
 	appanalytics "github.com/torchwoodcloud/torchwood/internal/app/analytics"
 	"github.com/torchwoodcloud/torchwood/internal/app/assets"
 	appbilling "github.com/torchwoodcloud/torchwood/internal/app/billing"
@@ -43,8 +43,6 @@ import (
 // ProviderSet 只装配作业端口与其适配器，避免 app/infra 桶包把
 // Account / gRPC / documentdb 拉进进程依赖图。
 var ProviderSet = wire.NewSet(
-	boot.New,
-
 	appfunctions.NewFunctions,
 	// Webhooks 一等公民（v4 §6，D5）：CRUD + 投递引擎聚合（worker 消费
 	// DeliveryScheduler 端口 + 事件入口；Bind 与具体类型 provider 同集）。
@@ -62,12 +60,7 @@ var ProviderSet = wire.NewSet(
 	NewStorageOptions,
 
 	// 与 cmd/server 共享的装配样板收敛在 bootkit（Round4 J4-1）。
-	bootkit.NewLogger,
-	bootkit.NewComponentBuilders,
 	bootkit.NewPreStarts,
-	bootkit.NewDrains,
-	bootkit.NewPreStops,
-	bootkit.NewPostStops,
 	NewGrantsReconcileHook,
 	NewScaleMetricsHook,
 	NewSchemaReconcileHook,
@@ -158,16 +151,16 @@ func NewScaleMetricsHook() bootkit.ScaleMetricsHook { return nil }
 // NewGrantsReconcileHook。
 func NewSchemaReconcileHook() bootkit.SchemaReconcileHook { return nil }
 
-func NewAppConfig(app lynx.App) (*config.AppConfig, error) {
+func NewAppConfig(v *viper.Viper, logger *slog.Logger) (*config.AppConfig, error) {
 	var c config.AppConfig
-	if err := config.UnmarshalConfig(app.Config(), &c); err != nil {
+	if err := config.UnmarshalConfig(v, &c); err != nil {
 		return nil, err
 	}
 	// R4-J4-1：与 server 同一安全校验口径（jwt.secret / encryption_key 强度）。
 	// worker 虽不签发用户 JWT，但会用主密钥派生页 token 验签密钥并消费
 	// server 签发的 page_token，弱主密钥属同一攻击面，故一并 fail-closed
 	// （此前仅 server 校验、worker 静默跳过，属装配分叉）。
-	if err := bootkit.ValidateAppConfig(app.Logger(), &c); err != nil {
+	if err := bootkit.ValidateAppConfig(logger, &c); err != nil {
 		return nil, err
 	}
 	if c.GetData().GetDatabase().GetSource() == "" {
@@ -186,14 +179,27 @@ func NewAppConfig(app lynx.App) (*config.AppConfig, error) {
 	return &c, nil
 }
 
-// newOutboxWorkerService 把 outbox 领取端口包成 lynx actor（壳样板收敛于
+// newOutboxWorkerService 把 outbox 领取端口包成 igniti Unit（壳样板收敛于
 // bootkit.RunnerService，与 cmd/server 的 realtime-subscriber 同款）。
 func newOutboxWorkerService(w *infraevents.OutboxWorker, logger *slog.Logger) *bootkit.RunnerService {
 	return bootkit.NewRunnerService("outbox-worker", w, logger)
 }
 
-func NewComponents(worker *workerpkg.Worker, cleaner *workerpkg.ChunkCleaner, trimmer *workerpkg.StreamTrimmer, outbox *bootkit.RunnerService, paymentCloser *workerpkg.PaymentCloser, assetExpirer *workerpkg.AssetExpirer, subscriptionBiller *workerpkg.SubscriptionBiller, usageRollup *workerpkg.UsageRollupWorker, leaderboardsCleaner *workerpkg.LeaderboardsCleaner, leaderboardsSettler *workerpkg.LeaderboardsSettler, analyticsRollup *workerpkg.AnalyticsRollupWorker, analyticsMaintenance *workerpkg.AnalyticsMaintenanceWorker) []lynx.Service {
-	return []lynx.Service{worker, cleaner, trimmer, outbox, paymentCloser, assetExpirer, subscriptionBiller, usageRollup, leaderboardsCleaner, leaderboardsSettler, analyticsRollup, analyticsMaintenance}
+func NewComponents(worker *workerpkg.Worker, cleaner *workerpkg.ChunkCleaner, trimmer *workerpkg.StreamTrimmer, outbox *bootkit.RunnerService, paymentCloser *workerpkg.PaymentCloser, assetExpirer *workerpkg.AssetExpirer, subscriptionBiller *workerpkg.SubscriptionBiller, usageRollup *workerpkg.UsageRollupWorker, leaderboardsCleaner *workerpkg.LeaderboardsCleaner, leaderboardsSettler *workerpkg.LeaderboardsSettler, analyticsRollup *workerpkg.AnalyticsRollupWorker, analyticsMaintenance *workerpkg.AnalyticsMaintenanceWorker) []igniti.Unit {
+	return []igniti.Unit{
+		igniti.Named("functions-worker", worker),
+		igniti.Named("chunk-cleaner", cleaner),
+		igniti.Named("stream-trimmer", trimmer),
+		igniti.Named("outbox-worker", outbox),
+		igniti.Named("payment-closer", paymentCloser),
+		igniti.Named("asset-expirer", assetExpirer),
+		igniti.Named("subscription-biller", subscriptionBiller),
+		igniti.Named("usage-rollup", usageRollup),
+		igniti.Named("leaderboards-cleaner", leaderboardsCleaner),
+		igniti.Named("leaderboards-settler", leaderboardsSettler),
+		igniti.Named("analytics-rollup", analyticsRollup),
+		igniti.Named("analytics-maintenance", analyticsMaintenance),
+	}
 }
 
 // NewStorageOptions 返回生产默认的空选项集（WithClock 等仅供测试注入）。

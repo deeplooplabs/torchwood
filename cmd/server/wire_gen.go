@@ -7,8 +7,8 @@
 package main
 
 import (
-	"github.com/lynxland/lynx"
-	"github.com/lynxland/lynx/boot"
+	"github.com/deeplooplabs/igniti"
+	"github.com/spf13/viper"
 	"github.com/torchwoodcloud/torchwood/cmd/server/internal/runtime"
 	"github.com/torchwoodcloud/torchwood/internal/api/clientgrpc"
 	"github.com/torchwoodcloud/torchwood/internal/api/consolegrpc"
@@ -46,6 +46,7 @@ import (
 	"github.com/torchwoodcloud/torchwood/internal/infra/storage"
 	"github.com/torchwoodcloud/torchwood/internal/infra/webhooks"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/bootkit"
+	"log/slog"
 )
 
 import (
@@ -54,26 +55,19 @@ import (
 
 // Injectors from wire.go:
 
-func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
-	appConfig, err := NewAppConfig(app)
+func wireApp(v *viper.Viper, logger *slog.Logger, lv *slog.LevelVar) (*serverAssembly, func(), error) {
+	ignitiHealth := bootkit.NewHealth()
+	appConfig, err := NewAppConfig(v, logger)
 	if err != nil {
 		return nil, nil, err
 	}
-	logger := bootkit.NewLogger(app)
 	dataClients, cleanup, err := clients.NewDataClients(appConfig, logger)
 	if err != nil {
 		return nil, nil, err
 	}
 	database := clients.NewDatabase(dataClients)
-	repository := bunrepo.NewProjectRepository(database)
-	grantsReconcileHook := NewGrantsReconcileHook(database, logger)
-	scaleMetricsHook := NewScaleMetricsHook(database, logger)
-	schemaReconcileHook := NewSchemaReconcileHook(database, logger)
-	preStartHooks := bootkit.NewPreStarts(repository, database, logger, grantsReconcileHook, scaleMetricsHook, schemaReconcileHook)
-	drainHooks := bootkit.NewDrains()
-	preStopHooks := bootkit.NewPreStops()
-	postStopHooks := bootkit.NewPostStops()
 	apiKeyRepository := bunrepo.NewAPIKeyRepository(database)
+	repository := bunrepo.NewProjectRepository(database)
 	adminRepository := bunrepo.NewAdminRepository(database)
 	adminProjectRepository := bunrepo.NewAdminProjectRepository(database)
 	redisClient := clients.NewRedis(dataClients)
@@ -176,15 +170,15 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 	schemaManager := NewSchemaManager(database, documentDB)
 	settingsWriter := bunrepo.NewProjectSettingsWriter(database)
 	purger := storage.NewObjectPurger(objectStore)
-	v := NewProjectsOptions(purger, appConfig)
-	projects := server.NewProjects(repository, documentDB, database, schemaManager, adminProjectRepository, settingsWriter, v...)
+	v2 := NewProjectsOptions(purger, appConfig)
+	projects := server.NewProjects(repository, documentDB, database, schemaManager, adminProjectRepository, settingsWriter, v2...)
 	inviteCodes := server.NewInviteCodes(inviteCodeRepository)
 	projectsService := servergrpc.NewProjectsService(projects, inviteCodes)
 	uploadSessionStore := storage.NewRedisUploadSessionStore(redisClient)
 	bucketRepository := bunrepo.NewBucketRepository(database)
 	fileRepository := bunrepo.NewFileRepository(database)
-	v2 := NewStorageOptions()
-	storageStorage := storage2.NewStorage(appConfig, repository, objectStore, uploadSessionStore, bucketRepository, fileRepository, v2...)
+	v3 := NewStorageOptions()
+	storageStorage := storage2.NewStorage(appConfig, repository, objectStore, uploadSessionStore, bucketRepository, fileRepository, v3...)
 	storageService := servergrpc.NewStorageService(storageStorage)
 	users := server.NewUsers(repository, sessionService, database, userRepository, sessionRepository, groupRepository, membershipRepository, analyticsWorkerRepository)
 	usersService := servergrpc.NewUsersService(users)
@@ -236,7 +230,7 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 	runtimeVarRepository := bunrepo.NewRuntimeVarRepository(database)
 	serverRuntimeVars := server.NewRuntimeVars(runtimeVarRepository, database)
 	servergrpcRuntimeVarsService := servergrpc.NewRuntimeVarsService(serverRuntimeVars)
-	grpcapiService, err := runtime.NewGRPCServer(app, appConfig, validator, auditRepository, redisRateLimiter, checkers, accountService, databasesService, groupsService, paymentsService, assetsService, subscriptionsService, functionsService, leaderboardsService, analyticsService, runtimeVarsService, healthService, projectsService, storageService, usersService, authService, apiKeysService, oAuthProvidersService, servergrpcGroupsService, servergrpcDatabasesService, servergrpcFunctionsService, servergrpcWebhooksService, servergrpcPaymentsService, servergrpcAssetsService, servergrpcSubscriptionsService, billingService, redisCounter, consolegrpcAuthService, adminsService, outboxService, auditLogsService, servergrpcLeaderboardsService, consolegrpcLeaderboardsService, servergrpcAnalyticsService, runbookService, servergrpcRuntimeVarsService, set)
+	grpcapiService, err := runtime.NewGRPCServer(logger, ignitiHealth, appConfig, validator, auditRepository, redisRateLimiter, checkers, accountService, databasesService, groupsService, paymentsService, assetsService, subscriptionsService, functionsService, leaderboardsService, analyticsService, runtimeVarsService, healthService, projectsService, storageService, usersService, authService, apiKeysService, oAuthProvidersService, servergrpcGroupsService, servergrpcDatabasesService, servergrpcFunctionsService, servergrpcWebhooksService, servergrpcPaymentsService, servergrpcAssetsService, servergrpcSubscriptionsService, billingService, redisCounter, consolegrpcAuthService, adminsService, outboxService, auditLogsService, servergrpcLeaderboardsService, consolegrpcLeaderboardsService, servergrpcAnalyticsService, runbookService, servergrpcRuntimeVarsService, set)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
@@ -269,7 +263,7 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	grpcGatewayServer, err := runtime.NewGRPCGatewayServer(app, appConfig, checkers, fileHandler, oAuthHandler, paymentsHandler, functionTriggersHandler, handler, set)
+	grpcGatewayServer, err := runtime.NewGRPCGatewayServer(logger, appConfig, ignitiHealth, fileHandler, oAuthHandler, paymentsHandler, functionTriggersHandler, handler, set)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
@@ -281,11 +275,30 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	debugService := runtime.NewDebugServer(appConfig)
-	v3 := NewComponents(grpcapiService, grpcGatewayServer, runnerService, metricsServer, debugService)
-	v4 := bootkit.NewComponentBuilders()
-	bootstrap := boot.New(preStartHooks, drainHooks, preStopHooks, postStopHooks, v3, v4)
-	return bootstrap, func() {
+	debugServer, err := runtime.NewDebugServer(appConfig, lv, buildInfo)
+	if err != nil {
+		cleanup()
+		return nil, nil, err
+	}
+	v4 := NewComponents(grpcapiService, grpcGatewayServer, runnerService, metricsServer, debugServer)
+	grantsReconcileHook := NewGrantsReconcileHook(database, logger)
+	scaleMetricsHook := NewScaleMetricsHook(database, logger)
+	schemaReconcileHook := NewSchemaReconcileHook(database, logger)
+	preStartHooks := bootkit.NewPreStarts(repository, database, logger, grantsReconcileHook, scaleMetricsHook, schemaReconcileHook)
+	mainServerAssembly := &serverAssembly{
+		units:  v4,
+		health: ignitiHealth,
+		hooks:  preStartHooks,
+	}
+	return mainServerAssembly, func() {
 		cleanup()
 	}, nil
+}
+
+// wire.go:
+
+type serverAssembly struct {
+	units  []igniti.Unit
+	health *igniti.Health
+	hooks  bootkit.PreStartHooks
 }

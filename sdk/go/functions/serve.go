@@ -20,7 +20,7 @@ import (
 )
 
 // 运行语义常量。TW_RUNNER_PORT 沿用 v3 名字（部署面平滑），语义 = 常驻服务
-// 监听端口；TW_API_BASE_URL 由部署侧注入（fleetly app env / compose，D9 一致）。
+// 监听端口；TW_API_BASE_URL 由部署侧注入（k8s env / docker compose env，D9 一致）。
 const (
 	defaultPort         = 18080            // TW_RUNNER_PORT 缺省值
 	defaultDrainTimeout = 10 * time.Second // TW_DRAIN_TIMEOUT_MS 缺省值

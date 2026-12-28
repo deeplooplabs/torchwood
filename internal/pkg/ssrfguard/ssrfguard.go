@@ -10,8 +10,8 @@
 // 信任边界：AllowInsecure 是**平台级**信任决策（非 per-request 开关）——
 // 仅自托管形态下目标与本平台同处可信私网时由运营方显式开启（v4：webhook
 // 接收方恒 false；函数 endpoint 经 functions.invoke.allow_private_targets
-// 平台级放行——2026-10-15 私网 target 勘误，fleetly 任务网成员挂靠 / k8s
-// Service / 裸机内网寻址是部署拓扑责任；托管形态恒 false）。
+// 平台级放行——2026-10-15 私网 target 勘误，k8s Service / compose 内网 /
+// 裸机内网寻址是部署拓扑责任；托管形态恒 false）。
 package ssrfguard
 
 import (

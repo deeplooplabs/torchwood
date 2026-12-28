@@ -1,7 +1,7 @@
 package runtime
 
 import (
-	"github.com/lynxland/grpcapi/policy"
+	"github.com/deeplooplabs/grpcapi/policy"
 
 	"os"
 	"path/filepath"

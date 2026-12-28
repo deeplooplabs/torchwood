@@ -1,16 +1,18 @@
 package runtime
 
 import (
+	"context"
+	"net"
 	"net/http"
-	"time"
 
-	lynxhttp "github.com/lynxland/lynx/server/http"
+	ignitihttp "github.com/deeplooplabs/igniti/contrib/builtin/http"
+	ignitiweb "github.com/deeplooplabs/igniti/contrib/web"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/config"
 )
 
 type MetricsServer struct {
-	*lynxhttp.Server
+	*ignitihttp.Unit
 }
 
 func NewMetricsServer(cfg *config.AppConfig) (*MetricsServer, error) {
@@ -22,6 +24,13 @@ func NewMetricsServer(cfg *config.AppConfig) (*MetricsServer, error) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
-	srv := lynxhttp.NewServer(mux, lynxhttp.WithAddr(addr), lynxhttp.WithTimeout(30*time.Second))
-	return &MetricsServer{srv}, nil
+	srv, err := ignitiweb.NewServer(mux)
+	if err != nil {
+		return nil, err
+	}
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "tcp", addr)
+	if err != nil {
+		return nil, err
+	}
+	return &MetricsServer{ignitihttp.New(srv, ln)}, nil
 }

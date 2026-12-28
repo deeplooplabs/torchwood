@@ -1,26 +1,38 @@
-// Package bootkit 收纳 cmd/server 与 cmd/worker 两个组装根共享的 Lynx
-// 装配样板（Round4 J4-1 去重）：日志暴露、组件注册顺序、项目 schema
-// 启动钩子。两处逐字复制的实现统一收敛于此，防止后续再次分叉。
+// Package bootkit 收纳 cmd/server 与 cmd/worker 两个组装根共享的 igniti
+// 装配样板：日志构造、启动前（PreStart）钩子集、后台 Runner Unit 壳。两处
+// 逐字复制的实现统一收敛于此，防止后续再次分叉。
 package bootkit
 
 import (
 	"context"
 	"log/slog"
 
-	"github.com/lynxland/lynx"
-	"github.com/lynxland/lynx/boot"
+	"github.com/deeplooplabs/igniti"
 	"github.com/torchwoodcloud/torchwood/internal/domain/projects"
 	"github.com/torchwoodcloud/torchwood/internal/infra/clients"
 	"github.com/torchwoodcloud/torchwood/internal/infra/projectschema"
 )
 
-// NewLogger 暴露 app 装配的 *slog.Logger（zap 后端），供各层构造器注入。
-func NewLogger(app lynx.App) *slog.Logger {
-	return app.Logger()
-}
+// NewHealth 构造进程级共享的 igniti.Health 注册表（传给 igniti.WithHealth，
+// 同时供 HTTP readiness 与 gRPC 健康检查读取；运行期依赖检查经组合根注册）。
+func NewHealth() *igniti.Health { return igniti.NewHealth() }
 
-// NewComponentBuilders 返回空工厂集（服务均为静态构造，无延迟装配需求）。
-func NewComponentBuilders() []lynx.ServiceFactory {
+// HookFunc 是启动前钩子签名（在 igniti.Run 监听服务启动之前同步执行）。
+type HookFunc func(context.Context) error
+
+// PreStartHooks 是启动前钩子序列（按序执行，首个错误即中止启动）。
+type PreStartHooks []HookFunc
+
+// RunPreStart 同步按序执行全部启动前钩子；任一钩子返回非 nil 立即中止并返回该错误。
+func RunPreStart(ctx context.Context, hooks PreStartHooks) error {
+	for _, h := range hooks {
+		if h == nil {
+			continue
+		}
+		if err := h(ctx); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -51,45 +63,25 @@ type (
 // 分别传 documentdb 列授权全量 reconcile（门禁 A1）、规模预警线表计数采集
 // （门禁 B12）与 schema 漂移对账（门禁 B3）闭包；cmd/worker 传 nil——worker
 // 不碰文档层，import guard 守此边界）。
-func NewPreStarts(repo projects.Repository, db *clients.Database, logger *slog.Logger, grantsReconcile GrantsReconcileHook, scaleMetrics ScaleMetricsHook, schemaReconcile SchemaReconcileHook) boot.PreStartHooks {
-	hooks := boot.PreStartHooks{
+func NewPreStarts(repo projects.Repository, db *clients.Database, logger *slog.Logger, grantsReconcile GrantsReconcileHook, scaleMetrics ScaleMetricsHook, schemaReconcile SchemaReconcileHook) PreStartHooks {
+	hooks := PreStartHooks{
 		ProjectSchemaEnsureHook(repo, db, logger),
 	}
 	if grantsReconcile != nil {
-		hooks = append(hooks, lynx.HookFunc(grantsReconcile))
+		hooks = append(hooks, HookFunc(grantsReconcile))
 	}
 	if scaleMetrics != nil {
-		hooks = append(hooks, lynx.HookFunc(scaleMetrics))
+		hooks = append(hooks, HookFunc(scaleMetrics))
 	}
 	if schemaReconcile != nil {
-		hooks = append(hooks, lynx.HookFunc(schemaReconcile))
+		hooks = append(hooks, HookFunc(schemaReconcile))
 	}
 	return hooks
 }
 
-// NewDrains 返回空排水钩子集：排水摘流由 readiness（drainChecker）承担，
-// 无服务目录注销需求；lynx v1.10.0 起 OnDrain 钩子仅在 DrainTimeout 窗口
-// 内执行（窗口即预算），留空即整段跳过。
-func NewDrains() boot.DrainHooks {
-	return boot.DrainHooks{}
-}
-
-// NewPreStops 返回空停止前钩子集：无"服务仍在服务期间的最后冲刷"需求。
-func NewPreStops() boot.PreStopHooks {
-	return boot.PreStopHooks{}
-}
-
-// NewPostStops 返回空收尾钩子集：底层资源清理（关闭 DB/Redis 连接池）
-// 不经 Bootstrap 聚合——wire injector 单独返回 cleanup，由各 main 经
-// app.OnPostStop(cleanup) 直接注册（v1.10.0 起框架在所有服务与总线停止
-// 后执行，自带 CleanupTimeout 预算，取代原 main.go 手写的超时兜底样板）。
-func NewPostStops() boot.PostStopHooks {
-	return boot.PostStopHooks{}
-}
-
 // ProjectSchemaEnsureHook 返回启动期项目数据面 schema 确保钩子：
 // 列出全部项目并对每个 tw_<project.id> 幂等执行 EnsureAll。
-func ProjectSchemaEnsureHook(repo projects.Repository, db *clients.Database, logger *slog.Logger) lynx.HookFunc {
+func ProjectSchemaEnsureHook(repo projects.Repository, db *clients.Database, logger *slog.Logger) HookFunc {
 	return func(ctx context.Context) error {
 		if repo == nil || db == nil {
 			return nil

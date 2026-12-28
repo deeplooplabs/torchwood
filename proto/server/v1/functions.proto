@@ -66,8 +66,7 @@ option (grpc.gateway.protoc_gen_openapiv2.options.openapiv2_swagger) = {
 
 // FunctionsService 管理 Functions v4 的函数与调用（docs/design/functions-v4.md）：
 // 函数 = 常驻服务（endpoint target），torchwood 只做路由、身份、记账与投递
-// ——执行面（打包/构建/部署/池/运行时/变量）已整体外包，归 fleetly CLI 或
-// 用户自有工具链。一次调用统一为 invocation（v4 §2 重命名：CreateExecution →
+// ——执行面（打包/构建/部署/池/运行时/变量）已整体外包，归用户自有工具链。一次调用统一为 invocation（v4 §2 重命名：CreateExecution →
 // InvokeFunction / executions → invocations）。
 service FunctionsService {
 
@@ -304,7 +303,7 @@ service FunctionsService {
 }
 
 // Function 是函数视图。v4 target 模型（§3）：执行位置 = endpoint 常驻服务；
-// 池策略/运行时/资源规格归 substrate（fleetly 副本数 / k8s HPA / 用户自管），
+// 池策略/运行时/资源规格归部署侧（副本数 / k8s HPA / 用户自管），
 // 字段号与名称 retired（见 reserved）。
 message Function {
   string id = 1;
@@ -340,7 +339,7 @@ message Function {
   reserved 16, 17, 18, 19, 20;
   reserved "min_instances", "max_instances", "idle_ttl_seconds",
       "max_requests_per_instance", "concurrency";
-  // endpoint target（v4 §3 单一 endpoint kind；proto 留 fleetly kind 扩展位
+  // endpoint target（v4 §3 单一 endpoint kind；proto 留原生托管 kind 扩展位
   // ——仅当需要原生 warm invoke/指标透出时立项，v4 不实现）。
   FunctionTarget target = 21;
 }
@@ -359,7 +358,7 @@ message FunctionTarget {
 }
 
 // Invocation 是一次函数调用记录（v4 §2：Execution 改名——torchwood 只发起
-// 调用、不执行）。stdout/stderr 已退役：日志归 substrate 侧（fleetly logs /
+// 调用、不执行）。stdout/stderr 已退役：日志归部署侧（容器/k8s logs /
 // 用户服务自管），torchwood 只见网关往返结果。
 message Invocation {
   string id = 1;

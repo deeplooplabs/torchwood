@@ -106,7 +106,7 @@ jobs:
         run: buf lint
 
       - name: Buf breaking (proto field drift)
-        run: buf breaking --against '.git#branch=origin/main'
+        run: buf breaking --against '.git#branch=origin/main' --exclude-imports
 
       - name: Format check (gofmt) + go vet
         run: mise run lint:go
@@ -141,8 +141,8 @@ jobs:
           }
 
       # J6-5 的 functions docker e2e 防假绿步骤已随 IMPL-T2-3 删除：dispatcher
-      # 不再有 docker 集成测试（执行底座 = fleetly Tasks/build API；docker
-      # client 由 dispatcher/import_guard_test.go 的两层守卫结构性封死）。
+      # 不再有 docker 集成测试（Functions v4 函数执行为外部常驻 endpoint，
+      # 不在 torchwood 进程内起容器）。
 
       - name: SDK Go tests (independent module)
         working-directory: sdk/go

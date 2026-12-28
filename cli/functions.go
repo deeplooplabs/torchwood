@@ -28,7 +28,7 @@ const (
 // functions-v4.md §2）：functions（create/list/get/update/delete）、
 // scopes、rotate-secret、invoke、invocations（list/get）、triggers 四方法。
 // 部署面（deployments/variables/runtimes/specifications）随执行面外包退役
-// ——函数 = endpoint 常驻服务，部署走 fleetly CLI 或用户自有工具链。
+// ——函数 = endpoint 常驻服务，部署走用户自有工具链（k8s / compose / 裸机）。
 func newFunctionsCmd(g *GlobalFlags) *group {
 	return newGroup(g, "functions", "function management (FunctionsService v4: target + invocations)", func(sub *commands.App) {
 		sub.Register(

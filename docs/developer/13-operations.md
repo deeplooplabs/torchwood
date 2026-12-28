@@ -2,7 +2,7 @@
 
 面向运维 / 部署负责人：运行形态（五进程）、外部依赖、构建发布、生产配置要点（双账号契约、roles-sig 部署时序、Functions 运行面默认值）、健康检查、规模预警线、备份与升级、运维操作 runbook、多机部署。
 
-> **Functions v4 迁移注（2026-10-15）**：执行面整体外包（`docs/design/functions-v4.md`）——**dispatcher / packer 进程与 `cmd/dispatcher` / `cmd/packer` 入口已删除**，`mise run build` 产出 server / worker / torchwood 三个二进制；`functions.dispatcher.* / functions.packer.* / functions.image.* / functions.storage.* / functions.docker.* / functions.execution.* / functions.fleetly.*` 配置段全部退役（reserved，残留键被忽略）。函数 = 常驻服务（endpoint target），部署链归 fleetly CLI 或用户自有工具链；webhook 投递新增 `functions.webhooks.*` 配置段、出站 SSRF 守卫新增 `functions.invoke.allow_private_targets`（见 `08-functions.md` §9）。本文以下章节中 dispatcher / packer 进程行、`:9070` / `:9071` 端口、Functions 运行面默认值（池策略/构建信号量）等为 v3 形态，按「历史形态」阅读；现行运行面见 `08-functions.md`。
+> **Functions v4 迁移注（2026-10-15）**：执行面整体外包（`docs/design/functions-v4.md`）——**dispatcher / packer 进程与 `cmd/dispatcher` / `cmd/packer` 入口已删除**，`mise run build` 产出 server / worker / torchwood 三个二进制；`functions.dispatcher.* / functions.packer.* / functions.image.* / functions.storage.* / functions.docker.* / functions.execution.* / functions.fleetly.*` 配置段全部退役（reserved，残留键被忽略）。函数 = 常驻服务（endpoint target），部署链归用户自有工具链；webhook 投递新增 `functions.webhooks.*` 配置段、出站 SSRF 守卫新增 `functions.invoke.allow_private_targets`（见 `08-functions.md` §9）。本文以下章节中 dispatcher / packer 进程行、`:9070` / `:9071` 端口、Functions 运行面默认值（池策略/构建信号量）等为 v3 形态，按「历史形态」阅读；现行运行面见 `08-functions.md`。
 
 > **IMPL-T2-3 迁移注（2026-09-28，历史）**：dispatcher 的执行底座曾切换为 fleetly 平台（函数实例 = fleetly Tasks、构建 = fleetly build-from-upload；零 docker.sock、零 docker client），多节点细胞模型（node_id/node_url/routing_mode/容量键/跨节点转发）退役（多节点编排归 swarm）。fleetly 部署形态（端点/机具令牌/网络成员/域名）以 T2-4 割接为准。
 
@@ -14,8 +14,8 @@
 
 | 进程 | 入口 | 职责 | 启动期校验 |
 |------|------|------|-----------|
-| **server** | `cmd/server` | Lynx Runner，监听四组端口：gRPC `127.0.0.1:9060`、HTTP `:9080`（grpc-gateway `/v1/*` + 自定义 serverhttp（Storage 上传下载、OAuth / Functions / Payments 回调、函数触发器公开路由）+ `/v1/realtime` WebSocket + Admin Console SPA `/console/` + landing 页）、metrics `127.0.0.1:9040`、debug `127.0.0.1:6060`（pprof + version）。装配在 `cmd/server/internal/runtime/`，服务注册顺序 grpc → gateway → realtime-subscriber → metrics → debug | `security.jwt.secret` 必填；authz 策略语义断言失败即启动失败；`functions.dispatcher.url` 必填 |
-| **worker** | `cmd/worker` | 后台作业常驻进程，12 个 lynx 服务组件（完整清单与节奏见 §1.2）：Functions 执行队列消费（内含孤儿恢复、执行记录清理、cron 调度、事件触发器消费）、outbox 事件分发、chunk 清理、Stream 修剪、支付关单、资产过期、订阅计费、用量聚合、leaderboards 结榜与清理、analytics rollup 与维护。与 server 共享 `app/domain/infra`，Wire 装配独立、无 `api` 层 | `data.database.source` 必填；`functions.dispatcher.url` 必填；主密钥强度校验与 server 同口径 |
+| **server** | `cmd/server` | igniti 进程，监听四组端口：gRPC `127.0.0.1:9060`、HTTP `:9080`（grpc-gateway `/v1/*` + 自定义 serverhttp（Storage 上传下载、OAuth / Functions / Payments 回调、函数触发器公开路由）+ `/v1/realtime` WebSocket + Admin Console SPA `/console/` + landing 页）、metrics `127.0.0.1:9040`、debug `127.0.0.1:6060`（pprof + version）。装配在 `cmd/server/internal/runtime/`，Unit 列表 grpc → gateway → realtime-subscriber → metrics → debug | `security.jwt.secret` 必填；authz 策略语义断言失败即启动失败；`functions.dispatcher.url` 必填 |
+| **worker** | `cmd/worker` | 后台作业常驻进程，12 个 igniti Unit 组件（完整清单与节奏见 §1.2）：Functions 执行队列消费（内含孤儿恢复、执行记录清理、cron 调度、事件触发器消费）、outbox 事件分发、chunk 清理、Stream 修剪、支付关单、资产过期、订阅计费、用量聚合、leaderboards 结榜与清理、analytics rollup 与维护。与 server 共享 `app/domain/infra`，Wire 装配独立、无 `api` 层 | `data.database.source` 必填；`functions.dispatcher.url` 必填；主密钥强度校验与 server 同口径 |
 | **dispatcher** | `cmd/dispatcher` | Functions 执行常驻进程（仓库根 `dispatcher/`），**唯一 docker.sock 持有方**：Build / Execute / RemoveImage 全部 daemon 操作经它分发，resident 实例池 + 租约认领，多节点模型（node_id + Redis registry + 执行路由）。`:9070` 单 HTTP API 面（`POST /v1/dispatch/*`；`GET /healthz`、`GET /metrics` 豁免共享密钥）。零 Postgres 依赖（仅 Redis + docker.sock） | `routing_mode` 值合法性；`registry` 模式要求 `registry_push=true` 且 `node_url` 非空（§7.2） |
 | **packer** | `cmd/packer` | git 部署源打包常驻进程（仓库根 `packer/`）：专职承载不可信 git 输入的重资源操作（浅克隆 + worktree 核算 + 子目录物化为 zip 回传 server），把 `url@ref[:directory]` 归一为与 zip 源同构的代码包；server / worker 零 git 流量。无 Redis / DB / docker 依赖。`:9071` 单 HTTP API 面（`POST /v1/pack/git` + `/healthz`） | `functions.packer.url` 为空 = git 部署源未启用（app 层报明确错误，zip 源不受影响） |
 | **torchwood CLI** | `cmd/torchwood` | `bin/torchwood`，经 `sdk/go/server` 的 InvokeJSON 按 protoregistry 动态分发调用 Server API（不直连 genproto）；命令实现随仓库根 `cli/`；退出码契约 0 成功 / 1 参数与校验错 / 2=40x / 3=5xx / 4=429。部署期作业（`admin sync-roles-sig`）与项目级备份（`admin export` / `admin import`）直连元数据库、不经 API 面 | `TORCHWOOD_CLI_*` 环境覆盖 |
@@ -36,15 +36,15 @@ mise run dev:worker   # go run ./cmd/worker
 | `:9080` | HTTP（gateway + serverhttp + `/console/` + landing） | `server.http.addr` |
 | `127.0.0.1:9060` | gRPC（回环，gateway 同机转发；Dokploy compose 中改为 `:9060` 监听全部网卡、经 Traefik TLS h2c 对外，宿主回环端口仅作 SSH 隧道兜底） | `server.grpc.addr` |
 | `127.0.0.1:9040` | Prometheus `/metrics`（无鉴权，仅回环；生产走反代 + 网络策略） | `server.metrics.addr` |
-| `127.0.0.1:6060` | lynx debug 诊断面（pprof 全端点 + `/healthz` + `/version`；仅容器内网命名空间可达，SSH 转发 / docker exec 诊断用，勿映射宿主端口） | `server.debug.addr` |
+| `127.0.0.1:6060` | debug 诊断面（pprof + `/healthz` + `/version` + `/loglevel`；仅容器内网命名空间可达，SSH 转发 / docker exec 诊断用，勿映射宿主端口） | `server.debug.addr` |
 | `:9070` | dispatcher HTTP（分发 API + healthz + metrics） | `functions.dispatcher.addr` |
 | `:9071` | packer HTTP（打包 API + healthz，与 dispatcher 缺省端口错开） | `functions.packer.addr` |
 
-关停行为：server 注入 `lynx.WithDrainTimeout`（§4.3）与 `lynx.WithShutdownTimeout(30s)`；worker / dispatcher / packer 无排水窗口（无 LB 摘流面），仅 `WithShutdownTimeout(30s)` 有界关停。server 的 cleanup（关闭 DB / Redis 连接池等）挂 `OnPostStop`——所有服务 Stop 之后才执行，不掐排水期在途请求的连接。
+关停行为：server 注入 `igniti.WithDrainTimeout`（§4.3）与 `igniti.WithShutdownTimeout(30s)`；worker 无排水窗口（无 LB 摘流面，`DrainTimeout=0`），仅 `WithShutdownTimeout(30s)` 有界关停。`igniti.Run` 先并发执行所有 Unit 的 `Shutdown` 并等待 `Run` 退出，再关 `Closers`；`runWithConfig` 的 `defer cleanup()`（关闭 DB / Redis 连接池等）在 `igniti.Run` 返回后执行——所有服务停止之后才关连接池，不掐排水期在途请求的连接。
 
 ### 1.2 worker 常驻作业清单（12 组件）
 
-组件集合由 `cmd/worker/provides.go` 的 `NewComponents` 固定为 12 个 lynx 服务：functions-worker、chunk-cleaner、stream-trimmer、outbox-worker、payment-closer、asset-expirer、subscription-biller、usage-rollup、leaderboards-cleaner、leaderboards-settler、analytics-rollup、analytics-maintenance。
+组件集合由 `cmd/worker/provides.go` 的 `NewComponents` 固定为 12 个 igniti Unit：functions-worker、chunk-cleaner、stream-trimmer、outbox-worker、payment-closer、asset-expirer、subscription-biller、usage-rollup、leaderboards-cleaner、leaderboards-settler、analytics-rollup、analytics-maintenance。
 
 | 组件 | 职责 | 节奏 |
 |------|------|------|
@@ -86,8 +86,8 @@ mise run dev:worker   # go run ./cmd/worker
 ```bash
 mise run build
 # = console:build + go build 三个二进制（server / worker / torchwood）到 ./bin/
-# ldflags 注入 VERSION/COMMIT/DATE（git describe / rev-parse / date）到 lynx
-# 框架级 buildinfo 包（v1.20.0 唯一注入目标），由 GET /v1/server/health/version
+# ldflags 注入 VERSION/COMMIT/DATE（git describe / rev-parse / date）到本仓
+# pkg/buildinfo 包（唯一注入目标），由 GET /v1/server/health/version
 # 与 debug /version 共同暴露
 ```
 
@@ -146,7 +146,7 @@ security:
 
 ### 4.3 关停排水：TORCHWOOD_ENV
 
-server 在 `lynx.NewRunner` 前即确定 `drainTimeout`（详见 `03-configuration.md` §4）：
+server 在 `igniti.Run` 前即确定 `drainTimeout`（详见 `03-configuration.md` §4）：
 
 | `TORCHWOOD_ENV` | drainTimeout | 说明 |
 |-----------------|--------------|------|
@@ -293,12 +293,12 @@ torchwood admin sync-roles-sig \
 
 ## 5. 健康检查与可观测
 
-`internal/infra/health/checks.go` 并行探测 **postgres / redis / minio**（ObjectStore.Ping → BucketExists），各自 2s 超时，panic 兜底 unavailable；依赖明细带 10s 结果快照缓存（失效时并发刷新 singleflight，readiness 语义仍由 lynx 实时聚合）。
+`internal/infra/health/checks.go` 并行探测 **postgres / redis / minio**（ObjectStore.Ping → BucketExists），各自 2s 超时，panic 兜底 unavailable；依赖明细带 10s 结果快照缓存（失效时并发刷新 singleflight，readiness 语义由 `igniti.Health` 实时聚合，包含 Running/Draining 状态门控）。
 
 | 端点 | 说明 |
 |------|------|
 | `GET /v1/health`（别名 `/v1/server/health`，ACCESS_PUBLIC） | `{status:"ok"|"unavailable", dependencies:[{name,status,error?}]}`，HTTP 恒 200，状态在 body |
-| `GET /v1/server/health/version` | `{version, commit, date}`（ldflags 注入 lynx buildinfo 包） |
+| `GET /v1/server/health/version` | `{version, commit, date}`（ldflags 注入本仓 `pkg/buildinfo` 包） |
 | `/healthz/liveness` | 常驻 200 |
 | `/healthz/readiness` | 全健康 200 / 任一失败 503（compose healthcheck 消费） |
 | `grpc.health.v1.Health` | gRPC 侧轮询快照 |
@@ -307,7 +307,7 @@ torchwood admin sync-roles-sig \
 
 **Metrics**：server 独立 HTTP（`server.metrics.addr`，默认 `127.0.0.1:9040`），`GET /metrics`。除 runtime 采集器外还有自定义业务指标：realtime Hub / Stream、documentdb 列授权 reconcile 与 schema 漂移对账、projectschema 迁移耗时、规模预警三指标（§5.1）。dispatcher 有独立 `/metrics`（池 / 实例 / 节点 / 容量指标）。
 
-**日志**：统一 slog，`--log-level` 控制；gateway 请求日志为 Debug（RequestURL 含完整 query，含 OAuth code，生产开 debug 前需评估）；认证拒绝输出 Warn（无 token 明文）。
+**日志**：统一 slog（zap JSON 后端，经 `ignitizap`），`--log-level` / `logging.level` / `TORCHWOOD_LOGGING_LEVEL` 控制，运行期可用 debug 端口 `/loglevel` 动态调整（共享 `*slog.LevelVar`）；gateway 请求日志为 Debug（仅路径不含 query，避免 OAuth code 外泄；5xx 升 Error）；认证拒绝输出 Warn（无 token 明文）。
 
 **慢查询**：`SlowQueryHook`（bun QueryHook）：
 

@@ -19,7 +19,7 @@ server:
     # 默认仅回环监听（metrics 无鉴权）；生产走反向代理 + 网络策略
     addr: "127.0.0.1:9040"
   debug:
-    # lynx debug 运维诊断服务（pprof + /healthz + /version）；缺省回环
+    # debug 运维诊断服务（pprof + /healthz + /version + /loglevel）；缺省回环
     # 127.0.0.1:6060，容器内 docker exec / SSH 转发访问，勿映射到宿主端口
     # addr: "127.0.0.1:6060"
 
@@ -122,13 +122,13 @@ storage:
 functions:
   # Functions v4（docs/design/functions-v4.md）：函数 = endpoint 常驻服务，
   # torchwood 只做路由/身份/记账/投递——执行面（打包/构建/部署/池/运行时/
-  # 变量）已整体外包（fleetly CLI 或用户自有工具链）。旧 driver/docker/
-  # fleetly/execution/dispatcher/packer/image/storage 段已整体退役
+  # 变量）已整体外包（用户自有部署工具链，如 k8s / compose）。旧 driver/docker/
+  # fleetly/execution/dispatcher/packer/image/storage 段已整体退役（reserved）
   #（config.proto reserved）：存量 yaml 残留键会被容忍忽略（proto 未知字段）。
   invoke:
     # 放行私网/回环 target（ssrfguard 拨号点校验的平台级放行，2026-10-15
-    # 私网 target 勘误）：仅自托管形态下函数与 server 同处可信私网（fleetly
-    # 任务网成员挂靠 / k8s Service / 裸机内网）时显式开启——平台级信任决策，
+    # 私网 target 勘误）：仅自托管形态下函数与 server 同处可信私网（k8s
+    # Service / compose 内网 / 裸机内网）时显式开启——平台级信任决策，
     # 非 per-request 开关；托管形态恒 false（默认）。
     # env: TORCHWOOD_FUNCTIONS_INVOKE_ALLOW_PRIVATE_TARGETS
     allow_private_targets: false

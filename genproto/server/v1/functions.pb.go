@@ -8,8 +8,8 @@ package serverv1
 
 import (
 	_ "buf.build/gen/go/bufbuild/protovalidate/protocolbuffers/go/buf/validate"
+	_ "github.com/deeplooplabs/grpcapi/genproto/grpcapi/v1"
 	_ "github.com/grpc-ecosystem/grpc-gateway/v2/protoc-gen-openapiv2/options"
-	_ "github.com/lynxland/grpcapi/genproto/grpcapi/v1"
 	v1 "github.com/torchwoodcloud/torchwood/genproto/shared/v1"
 	_ "google.golang.org/genproto/googleapis/api/annotations"
 	protoreflect "google.golang.org/protobuf/reflect/protoreflect"
@@ -28,7 +28,7 @@ const (
 )
 
 // Function 是函数视图。v4 target 模型（§3）：执行位置 = endpoint 常驻服务；
-// 池策略/运行时/资源规格归 substrate（fleetly 副本数 / k8s HPA / 用户自管），
+// 池策略/运行时/资源规格归部署侧（副本数 / k8s HPA / 用户自管），
 // 字段号与名称 retired（见 reserved）。
 type Function struct {
 	state          protoimpl.MessageState `protogen:"open.v1"`
@@ -54,7 +54,7 @@ type Function struct {
 	ClientPerUserLimit int32 `protobuf:"varint,14,opt,name=client_per_user_limit,json=clientPerUserLimit,proto3" json:"client_per_user_limit,omitempty"`
 	// 限频窗口：minute | hour | day（day 按 UTC 日期）。
 	ClientLimitWindow string `protobuf:"bytes,15,opt,name=client_limit_window,json=clientLimitWindow,proto3" json:"client_limit_window,omitempty"`
-	// endpoint target（v4 §3 单一 endpoint kind；proto 留 fleetly kind 扩展位
+	// endpoint target（v4 §3 单一 endpoint kind；proto 留原生托管 kind 扩展位
 	// ——仅当需要原生 warm invoke/指标透出时立项，v4 不实现）。
 	Target        *FunctionTarget `protobuf:"bytes,21,opt,name=target,proto3" json:"target,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -250,7 +250,7 @@ func (x *FunctionTarget) GetSecretRotatedAt() *timestamppb.Timestamp {
 }
 
 // Invocation 是一次函数调用记录（v4 §2：Execution 改名——torchwood 只发起
-// 调用、不执行）。stdout/stderr 已退役：日志归 substrate 侧（fleetly logs /
+// 调用、不执行）。stdout/stderr 已退役：日志归部署侧（容器/k8s logs /
 // 用户服务自管），torchwood 只见网关往返结果。
 type Invocation struct {
 	state      protoimpl.MessageState `protogen:"open.v1"`

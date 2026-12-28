@@ -1,6 +1,5 @@
 -- tw_authenticator 授权补齐（docs/developer/13-operations.md §4.5 ②③④④'）。
--- fleetly 形态副本见 docker/fleetly/bootstrap-roles.sql（IMPL-T2-4：上传为平台 Config、
--- 由 db-bootstrap init job 执行）；内容变更两处同改（dokploy 退役后 fleetly 副本为唯一真源）。
+-- dokploy 自包含部署栈的数据库角色授权脚本（迁移后执行）。
 -- 前置：迁移已执行到 000004（tw_owner/tw_app/tw_system 三角色已存在），
 --       tw_authenticator 已由 initdb/01-authenticator.sh 创建。
 -- 幂等性：GRANT 重复执行为 no-op；新表补授由 DO 块逐表 GRANT（重复 GRANT 同权亦为 no-op）。

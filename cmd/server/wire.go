@@ -4,11 +4,20 @@
 package main
 
 import (
+	"log/slog"
+
+	"github.com/deeplooplabs/igniti"
 	"github.com/google/wire"
-	"github.com/lynxland/lynx"
-	"github.com/lynxland/lynx/boot"
+	"github.com/spf13/viper"
+	"github.com/torchwoodcloud/torchwood/internal/pkg/bootkit"
 )
 
-func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
-	panic(wire.Build(ProviderSet))
+type serverAssembly struct {
+	units  []igniti.Unit
+	health *igniti.Health
+	hooks  bootkit.PreStartHooks
+}
+
+func wireApp(v *viper.Viper, logger *slog.Logger, lv *slog.LevelVar) (*serverAssembly, func(), error) {
+	panic(wire.Build(ProviderSet, wire.Struct(new(serverAssembly), "units", "health", "hooks")))
 }

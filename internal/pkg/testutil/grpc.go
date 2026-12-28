@@ -3,8 +3,8 @@ package testutil
 import (
 	"context"
 
-	"github.com/lynxland/grpcapi/authz"
-	grpcapiinterceptor "github.com/lynxland/grpcapi/interceptor"
+	"github.com/deeplooplabs/grpcapi/authz"
+	grpcapiinterceptor "github.com/deeplooplabs/grpcapi/interceptor"
 	"github.com/torchwoodcloud/torchwood/internal/api/interceptor"
 	domainauth "github.com/torchwoodcloud/torchwood/internal/domain/auth"
 	"github.com/torchwoodcloud/torchwood/internal/domain/databases"

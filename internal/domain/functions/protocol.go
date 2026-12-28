@@ -2,7 +2,7 @@ package functions
 
 // 本文件是 Functions v4 调用协议的单一事实源（docs/design/functions-v4.md
 // §4，owner 拍板 D1 + D10 双轴增补）。torchwood（调用方/签名方）、Go/TS FDK
-//（服务方/验签方）与日后 fleetly 原生托管面共用本契约；两面漂移由
+//（服务方/验签方）共用本契约；两面漂移由
 // X-Tw-Protocol-Version 头 + 双仓协议契约测试共同约束。
 //
 // 协议要点（v4 §4，D10 判定准则「有没有调用方在等应用层结果」）：

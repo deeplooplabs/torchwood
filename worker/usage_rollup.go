@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/lynxland/lynx"
 	appbilling "github.com/torchwoodcloud/torchwood/internal/app/billing"
 )
 
@@ -37,11 +36,9 @@ func NewUsageRollupWorker(billing *appbilling.Billing, logger *slog.Logger) *Usa
 
 func (w *UsageRollupWorker) Name() string { return "usage-rollup" }
 
-func (w *UsageRollupWorker) Init(ctx lynx.AppContext) error { return nil }
+func (w *UsageRollupWorker) Run(ctx context.Context) error { return w.loop.Start(ctx) }
 
-func (w *UsageRollupWorker) Start(ctx context.Context) error { return w.loop.Start(ctx) }
-
-func (w *UsageRollupWorker) Stop(ctx context.Context) error { return nil }
+func (w *UsageRollupWorker) Shutdown(ctx context.Context) error { return nil }
 
 func (w *UsageRollupWorker) runOnce(ctx context.Context) error {
 	return w.billing.RunWorkerOnce(ctx, time.Now())

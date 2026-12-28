@@ -6,14 +6,15 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/lynxland/lynx"
-	"github.com/lynxland/lynx/lynxtest"
+	"github.com/deeplooplabs/igniti/ignititest"
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/testutil"
 )
@@ -27,18 +28,17 @@ const (
 	l2DebugAddr = "127.0.0.1:19094"
 )
 
-// TestServerAssemblyL2 用与生产 main 完全相同的 setupApp 在测试进程内拉起
-// 整机（lynxtest L2）：Wire 全量装配 + grpc/gateway/realtime/metrics/debug
-// 五服务 + OnPreStart 钩子，配置经 lynxtest WithConfigMap 注入指向隔离测试
-// 库与 miniredis。断言三件事：
+// TestServerAssemblyL2 用与生产 main 完全相同的 runWithConfig 在测试进程内
+// 拉起整机（ignititest.Run）：Wire 全量装配 + grpc/gateway/realtime/metrics/debug
+// 五 Unit + PreStart 钩子，配置经 viper 注入指向隔离测试库与 miniredis。断言三件事：
 //
-//  1. gateway readiness（/healthz）就绪——聚合了 DB/Redis 健康检查；
+//  1. gateway readiness（/healthz/readiness）就绪——聚合了 DB/Redis/MinIO 健康检查；
 //  2. gateway → gRPC → app → DB 全链路（GET /v1/console/auth/setup-status，
 //     公开端点，读 admins 表）；
 //  3. debug 诊断面（/healthz + /version）。
 //
-// t.Cleanup 走生产同源关停序列（排水 → 逆序 Stop → OnPostStop 关连接池），
-// 顺带验证整机优雅关停不挂死。
+// t.Cleanup（ignititest）取消 ctx，走生产同源关停序列（摘流 → drain →
+// Shutdown → cleanup 关连接池），顺带验证整机优雅关停不挂死。
 //
 // 集成测试：需要 .env（mise exec / mise run test）提供 TORCHWOOD_TEST_* DSN。
 func TestServerAssemblyL2(t *testing.T) {
@@ -55,34 +55,30 @@ func TestServerAssemblyL2(t *testing.T) {
 	// readiness 聚合 postgres/redis/minio 三依赖（health.NewCheckers），
 	// MinIO 指向本地 compose 实例（docker:up，与 PG/Redis 同为集成前置）；
 	// 凭据经 .env（mise exec 加载），端点缺省 127.0.0.1:9000。
-	app := lynxtest.Run(t, setupApp,
-		lynxtest.WithConfigMap(map[string]any{
-			"server.grpc.addr":             l2GRPCAddr,
-			"server.http.addr":             l2HTTPAddr,
-			"server.metrics.addr":          "127.0.0.1:0",
-			"server.debug.addr":            l2DebugAddr,
-			"security.jwt.secret":          l2RandomSecret(t),
-			"data.database.source":         dsn,
-			"data.redis.addr":              redis.Addr(),
-			"storage.provider":             "s3",
-			"storage.s3.endpoint":          l2EnvOr("TORCHWOOD_STORAGE_S3_ENDPOINT", "127.0.0.1:9000"),
-			"storage.s3.access_key_id":     l2EnvOr("TORCHWOOD_STORAGE_S3_ACCESS_KEY_ID", ""),
-			"storage.s3.secret_access_key": l2EnvOr("TORCHWOOD_STORAGE_S3_SECRET_ACCESS_KEY", ""),
-			"storage.s3.use_ssl":           false,
-		}),
-		// 真实 DB/Redis 连接池在 OnPostStop 关闭：放宽 lynxtest 1s 基线，
-		// 避免清理被 CleanupTimeout 截断（关停序列本身仍受 30s 上限保护）。
-		lynxtest.WithOptions(
-			lynx.WithStopTimeout(15*time.Second),
-			lynx.WithShutdownTimeout(15*time.Second),
-			lynx.WithCleanupTimeout(15*time.Second),
-		),
-	)
+	v := viper.New()
+	v.SetEnvPrefix("TORCHWOOD")
+	v.AutomaticEnv()
+	v.Set("server.grpc.addr", l2GRPCAddr)
+	v.Set("server.http.addr", l2HTTPAddr)
+	v.Set("server.metrics.addr", "127.0.0.1:0")
+	v.Set("server.debug.addr", l2DebugAddr)
+	v.Set("security.jwt.secret", l2RandomSecret(t))
+	v.Set("data.database.source", dsn)
+	v.Set("data.redis.addr", redis.Addr())
+	v.Set("storage.provider", "s3")
+	v.Set("storage.s3.endpoint", l2EnvOr("TORCHWOOD_STORAGE_S3_ENDPOINT", "127.0.0.1:9000"))
+	v.Set("storage.s3.access_key_id", l2EnvOr("TORCHWOOD_STORAGE_S3_ACCESS_KEY_ID", ""))
+	v.Set("storage.s3.secret_access_key", l2EnvOr("TORCHWOOD_STORAGE_S3_SECRET_ACCESS_KEY", ""))
+	v.Set("storage.s3.use_ssl", false)
 
-	// lynxhttp 内置健康端点：<prefix>/liveness（不消费检查器）与
-	// <prefix>/readiness（聚合检查器）。readiness 聚合 DB/Redis/MinIO 检查：
-	// 200 即整套 infra 已连通。启动含 Wire 全量构造与 OnPreStart 钩子
-	//（grants/scale/schema reconcile 扫 catalog），首次冷跑给足预算。
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ignititest.Run(t, func(ctx context.Context) error {
+		return runWithConfig(ctx, v, logger, new(slog.LevelVar))
+	})
+
+	// readiness 聚合 DB/Redis/MinIO 检查：200 即整套 infra 已连通。启动含 Wire
+	// 全量构造与 PreStart 钩子（grants/scale/schema reconcile 扫 catalog），
+	// 首次冷跑给足预算。
 	l2 := l2Client{t: t}
 	l2.EventuallyOK(l2HTTPAddr+"/healthz/liveness", 90*time.Second, "gateway liveness")
 	l2.EventuallyOK(l2HTTPAddr+"/healthz/readiness", 90*time.Second, "gateway readiness")
@@ -98,7 +94,7 @@ func TestServerAssemblyL2(t *testing.T) {
 	require.False(t, setup.SetupTokenRequired)
 
 	// debug 诊断面：/healthz 探活 + /version 构建信息（测试构建无 ldflags，
-	// 包缺省值 dev/unknown 叠加 Go/OS/Arch 仍应完整输出）。
+	// 缺省 dev/unknown 叠加 Go/OS/Arch 仍应完整输出）。
 	l2.EventuallyOK(l2DebugAddr+"/healthz", 10*time.Second, "debug healthz")
 	var ver map[string]any
 	l2.EventuallyJSON(l2DebugAddr+"/version", 10*time.Second, &ver)
@@ -106,14 +102,6 @@ func TestServerAssemblyL2(t *testing.T) {
 	require.NotEmpty(t, ver["go"])
 	require.NotEmpty(t, ver["os"])
 	require.NotEmpty(t, ver["arch"])
-
-	// app.Run 留在后台 serving；t.Cleanup（lynxtest 注册）会走生产关停序列，
-	// 这里显式等待一遍确保 Exited 语义在正常路径外仍可用（不触发提前退出）。
-	select {
-	case <-app.Exited():
-		t.Fatalf("app exited while serving: %v", app.Err())
-	default:
-	}
 }
 
 // l2Client 收敛整机测试的 HTTP 探测：EventuallyOK 轮询状态码，
