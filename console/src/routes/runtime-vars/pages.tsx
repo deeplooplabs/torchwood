@@ -1,7 +1,9 @@
-import { useEffect, useMemo, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useNavigate, useParams } from "@tanstack/react-router";
+import { useCollection, useCollectionData, useCommand, useRecord } from "@lynxland/uikit-core";
+import type { ApiError, CommandResult } from "@lynxland/uikit-core/kernel";
 import { toast } from "sonner";
+import type { LegacyColumnDef } from "@tanstack/react-table/legacy";
 import {
   ArrowRightLeft,
   Eye,
@@ -12,26 +14,29 @@ import {
   Trash2,
 } from "lucide-react";
 import {
-  createVar,
-  createVarSet,
-  deleteVar,
-  deleteVarSet,
-  getVarSet,
-  getVersion,
-  listVarSets,
-  listVars,
-  listVersions,
-  rollback,
-  updateVar,
-  updateVarSet,
   type RuntimeVar,
   type RuntimeVarValue,
-  type RuntimeVarValueInput,
   type RuntimeVarVersion,
   type RuntimeVarVersionEntry,
   type VarSet,
   type VarSetVisibilityInput,
 } from "@/api/runtimeVars";
+import {
+  createVarCommand,
+  createVarSetCommand,
+  editVarDescriptor,
+  editVarSetDescriptor,
+  removeVarCommand,
+  removeVarSetCommand,
+  rollbackVarSetCommand,
+  runtimeVarVersionResource,
+  runtimeVarVersionsResource,
+  runtimeVarsResource,
+  type VarKind,
+  varSetsResource,
+  varSetsSearch,
+} from "@/kit/runtimeVars";
+import { describeApiError } from "@/kit/errors";
 import { useAuth } from "@/hooks/useAuth";
 import { isPlatformAdmin, useAdminRole } from "@/hooks/useAdminRole";
 import { useUserTimezone } from "@/hooks/useTimezone";
@@ -39,14 +44,16 @@ import { formatDateTime } from "@/lib/datetime";
 import { ConfirmDialog } from "@/components/ConfirmDialog";
 import { EmptyState } from "@/components/EmptyState";
 import { LoadingTable } from "@/components/LoadingTable";
-import { ResourceListPage } from "@/components/list/ResourceListPage";
-import { useServerPaging } from "@/hooks/useServerPaging";
-import type { ColumnDef } from "@/components/list/DataTable";
+import { PageHeader } from "@/components/PageHeader";
 import {
   DetailPageWrapper,
   DetailSkeleton,
   NotFound,
 } from "@/components/resource/shared";
+import { DataTable } from "@/components/kit/query/data-table";
+import { KeysetPagination } from "@/components/kit/query/keyset-pagination";
+import { PAGE_SIZE_OPTIONS } from "@/api/pagination";
+import { ListPage as KitListPage } from "@/components/kit/query/list-page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -86,16 +93,14 @@ const SET_LIMIT_BYTES = 1024 * 1024;
 const VAR_COUNT_LIMIT = 500;
 const ID_PATTERN = "^[a-z_][a-z0-9_]*$";
 const KEY_PATTERN = "^[a-z_][a-z0-9_]*$";
-const SAFE_INTEGER_LIMIT = 9007199254740991;
 
 const ACTION_LABEL: Record<string, string> = {
-  RUNTIME_VAR_VERSION_ACTION_CREATE: "创建",
-  RUNTIME_VAR_VERSION_ACTION_UPDATE: "更新",
-  RUNTIME_VAR_VERSION_ACTION_DELETE: "删除",
-  RUNTIME_VAR_VERSION_ACTION_ROLLBACK: "回滚",
+  RUNTIME_VAR_VERSION_ACTION_CREATE: "Create",
+  RUNTIME_VAR_VERSION_ACTION_UPDATE: "Update",
+  RUNTIME_VAR_VERSION_ACTION_DELETE: "Delete",
+  RUNTIME_VAR_VERSION_ACTION_ROLLBACK: "Rollback",
 };
 
-type VarKind = "string" | "integer" | "float" | "boolean" | "json";
 const VAR_KINDS: VarKind[] = ["string", "integer", "float", "boolean", "json"];
 
 function toVisibility(v: string): VarSetVisibilityInput {
@@ -142,46 +147,6 @@ function formatValueText(v: RuntimeVarValue | undefined): string {
   return "—";
 }
 
-// buildValueInput 前端构造 oneof 输入并做格式校验（json 的 JSON.parse 校验是
-// 交接要点；integer 限 ±2^53−1 与 protovalidate 对齐）。
-function buildValueInput(
-  kind: VarKind,
-  s: { str: string; num: string; bool: boolean; json: string }
-): { value?: RuntimeVarValueInput; error?: string } {
-  switch (kind) {
-    case "string":
-      return { value: { string_value: s.str } };
-    case "integer": {
-      if (!s.num.trim()) return { error: "整数不能为空" };
-      const n = Number(s.num);
-      if (!Number.isInteger(n)) return { error: "不是合法的整数" };
-      if (Math.abs(n) > SAFE_INTEGER_LIMIT) {
-        return { error: "超出安全整数范围（±2^53−1）" };
-      }
-      return { value: { integer_value: n } };
-    }
-    case "float": {
-      if (!s.num.trim()) return { error: "数值不能为空" };
-      const n = Number(s.num);
-      if (!Number.isFinite(n)) return { error: "不是合法的数值" };
-      return { value: { float_value: n } };
-    }
-    case "boolean":
-      return { value: { bool_value: s.bool } };
-    case "json": {
-      if (!s.json.trim()) return { error: "JSON 不能为空" };
-      try {
-        JSON.parse(s.json);
-      } catch (e) {
-        return {
-          error: `JSON 格式不合法：${e instanceof Error ? e.message : String(e)}`,
-        };
-      }
-      return { value: { json_value: s.json } };
-    }
-  }
-}
-
 // SecretWarningBanner 两页顶部固定警示条（§2.7：public 集 = 持 project_id 的
 // 客户端匿名可读；private 集 = 登录用户可见；禁止存放机密）。
 function SecretWarningBanner() {
@@ -189,8 +154,9 @@ function SecretWarningBanner() {
     <div className="flex items-start gap-2 rounded-md border border-amber-500/50 bg-amber-500/10 px-4 py-3 text-sm text-amber-700 dark:text-amber-400">
       <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0" />
       <p>
-        变量对持有 project_id 的客户端公开（public 集合）或仅登录用户可见（private
-        集合），禁止存放机密（API Key、密码、私钥等）。
+        Variables are readable by any client holding the project_id (public sets)
+        or visible to signed-in users only (private sets). Never store secrets
+        (API keys, passwords, private keys, etc.).
       </p>
     </div>
   );
@@ -200,7 +166,7 @@ function VisibilityBadge({ visibility }: { visibility: string }) {
   const isPublic = visibility !== "VAR_SET_VISIBILITY_PRIVATE";
   return (
     <Badge variant={isPublic ? "default" : "secondary"} title={visibility}>
-      {isPublic ? "公开" : "私有"}
+      {isPublic ? "Public" : "Private"}
     </Badge>
   );
 }
@@ -240,116 +206,128 @@ function FootprintCell({ bytes }: { bytes: number }) {
   );
 }
 
-// useInvalidateVarSet 集中失效该集合相关全部查询（var 写会 bump revision，
-// var-sets 列表的 var_count/footprint/updated_at 也会变）。
-function useInvalidateVarSet(varSetId: string) {
-  const queryClient = useQueryClient();
-  const { projectId } = useAuth();
-  return () => {
-    queryClient.invalidateQueries({ queryKey: ["runtime-var-sets", projectId] });
-    queryClient.invalidateQueries({
-      queryKey: ["runtime-var-set", projectId, varSetId],
-    });
-    queryClient.invalidateQueries({
-      queryKey: ["runtime-vars", projectId, varSetId],
-    });
-    queryClient.invalidateQueries({
-      queryKey: ["runtime-var-versions", projectId, varSetId],
-    });
-    queryClient.invalidateQueries({
-      queryKey: ["runtime-var-version", projectId, varSetId],
-    });
-  };
-}
-
 // ---------------------------------------------------------------------------
 // 列表页
 // ---------------------------------------------------------------------------
 
 export function VarSetsListPage() {
-  const { projectId } = useAuth();
   const { role } = useAdminRole();
   const tz = useUserTimezone();
+  const navigate = useNavigate();
   const [createOpen, setCreateOpen] = useState(false);
+  const [search, setSearch] = useState("");
   const platformAdmin = isPlatformAdmin(role);
 
-  const paging = useServerPaging();
-  const { data, isLoading } = useQuery({
-    queryKey: ["runtime-var-sets", projectId, paging.pageSize, paging.pageToken],
-    queryFn: () => listVarSets({ pageSize: paging.pageSize, pageToken: paging.pageToken }),
-    enabled: !!projectId,
-    placeholderData: (prev) => prev,
+  // 列表 fleet 化（§12.9-2）：游标/页大小进 URL（分页栈 = 浏览器历史）；
+  // 页内当前页搜索保持本地态（旧页语义）。vars/versions 子视图与表单不动。
+  // scope/enabled 不再逐处传（§12.10-③）：资源声明了 projectId，Provider 单源 + 未就绪自动停用。
+  const list = useCollection(varSetsResource, {
+    from: "/console/runtime-vars",
+    search: varSetsSearch,
   });
-  const sets = data?.rows ?? [];
 
-  const columns: ColumnDef<VarSet>[] = [
+  const getSearchText = useCallback(
+    (s: VarSet) => `${s.var_set_id} ${s.description}`.toLowerCase(),
+    []
+  );
+  const shown =
+    search === ""
+      ? list.rows
+      : list.rows.filter((s) => getSearchText(s).includes(search.toLowerCase()));
+  // 搜索过滤的句柄视图（页面投影——四态/分页以服务端句柄为准，表体吃过滤行）
+  const shownList = useMemo(() => ({ ...list, rows: shown }), [list, shown]);
+
+  const columns: LegacyColumnDef<VarSet, unknown>[] = [
     {
-      key: "var_set_id",
-      header: "集合 ID",
-      className: "font-mono text-xs",
-      cell: (s) => s.var_set_id,
+      id: "var_set_id",
+      header: "Set ID",
+      cell: ({ row }) => (
+        <span className="font-mono text-xs">{row.original.var_set_id}</span>
+      ),
     },
     {
-      key: "visibility",
-      header: "可见性",
-      cell: (s) => <VisibilityBadge visibility={s.visibility} />,
+      id: "visibility",
+      header: "Visibility",
+      cell: ({ row }) => <VisibilityBadge visibility={row.original.visibility} />,
     },
     {
-      key: "var_count",
-      header: "变量数",
-      cell: (s) => `${s.var_count} / ${VAR_COUNT_LIMIT}`,
+      id: "var_count",
+      header: "Variables",
+      cell: ({ row }) => `${row.original.var_count} / ${VAR_COUNT_LIMIT}`,
     },
     {
-      key: "revision",
-      header: "当前版本",
-      cell: (s) => `#${s.revision}`,
+      id: "revision",
+      header: "Current version",
+      cell: ({ row }) => `#${row.original.revision}`,
     },
     {
-      key: "footprint",
-      header: "占用（上限 1 MB）",
-      cell: (s) => <FootprintCell bytes={s.total_bytes} />,
+      id: "footprint",
+      header: "Usage (limit 1 MB)",
+      cell: ({ row }) => <FootprintCell bytes={row.original.total_bytes} />,
     },
     {
-      key: "updated_at",
-      header: "更新时间",
-      cell: (s) => formatDateTime(s.updated_at, tz),
+      id: "updated_at",
+      header: "Updated at",
+      cell: ({ row }) => formatDateTime(row.original.updated_at, tz),
     },
   ];
 
   return (
     <div className="space-y-6">
       <SecretWarningBanner />
-      <ResourceListPage
-        title="Runtime Vars"
-        description="管理项目级运行时配置：类型化变量集合、可见性与版本回滚"
-        searchPlaceholder="当前页内搜索集合 ID 或描述..."
-        isLoading={isLoading}
-        items={sets}
-        columns={columns}
-        getSearchText={(s) => `${s.var_set_id} ${s.description}`}
-        detailPath={(s) => `/console/runtime-vars/${s.var_set_id}`}
-        toolbarActions={
-          platformAdmin ? (
-            <Button onClick={() => setCreateOpen(true)}>
-              <Plus className="h-4 w-4 mr-2" />
-              新建变量集
-            </Button>
-          ) : undefined
+      <PageHeader title="Runtime Vars" description="Manage project-level runtime configuration: typed variable sets, visibility, and version rollback" />
+      <KitListPage
+        list={shownList}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2 px-4 pb-2 pt-2">
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search set ID or description on this page…"
+              className="h-8 w-56"
+            />
+            {platformAdmin ? (
+              <Button size="sm" className="ml-auto" onClick={() => setCreateOpen(true)}>
+                <Plus className="h-4 w-4 mr-2" />
+                New variable set
+              </Button>
+            ) : null}
+          </div>
         }
-        emptyTitle="暂无变量集"
-        emptyDescription="创建第一个变量集，向客户端下发功能开关、文案、阈值等运行时配置"
+        pagination={
+          <div className="px-4 pb-4">
+            <KeysetPagination list={list} pageSizeOptions={PAGE_SIZE_OPTIONS} />
+          </div>
+        }
+        emptyTitle={search !== "" ? "No matching variable sets" : "No variable sets yet"}
+        emptyDescription={
+          search !== ""
+            ? "Adjust the search term, or clear it to restore all rows on this page"
+            : "Create your first variable set to ship feature flags, copy, thresholds, and other runtime configuration to clients"
+        }
         emptyAction={
           platformAdmin ? (
-            <Button onClick={() => setCreateOpen(true)}>新建变量集</Button>
+            <Button onClick={() => setCreateOpen(true)}>New variable set</Button>
           ) : undefined
         }
-      />
+      >
+        <div className="px-6 pb-2 pt-2">
+          <DataTable
+            list={shownList}
+            columns={columns}
+            getRowId={(s) => s.id}
+            onRowClick={(s) => navigate({ to: `/console/runtime-vars/${s.var_set_id}` })}
+          />
+        </div>
+      </KitListPage>
       <VarSetCreateDialog open={createOpen} onOpenChange={setCreateOpen} />
     </div>
   );
 }
 
-// VarSetCreateDialog 新建集合（var_set_id 创建后不可改，D9）。
+// VarSetCreateDialog 新建集合（var_set_id 创建后不可改，D9）。命令化：表单
+// 本体不动；kit 键随资源命令 ok 自动失效（同资源缺省——onCreated refetch 桥
+// 与存量前缀桥均已退役）；结果分支无表单容器 → toast。
 function VarSetCreateDialog({
   open,
   onOpenChange,
@@ -357,8 +335,6 @@ function VarSetCreateDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const queryClient = useQueryClient();
-  const { projectId } = useAuth();
   const [varSetId, setVarSetId] = useState("");
   const [visibility, setVisibility] =
     useState<VarSetVisibilityInput>("VAR_SET_VISIBILITY_PUBLIC");
@@ -372,19 +348,16 @@ function VarSetCreateDialog({
     }
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      createVarSet({
-        var_set_id: varSetId,
-        visibility,
-        description,
-      }),
-    onSuccess: () => {
-      toast.success("变量集已创建");
-      queryClient.invalidateQueries({
-        queryKey: ["runtime-var-sets", projectId],
-      });
-      onOpenChange(false);
+  const create = useCommand(createVarSetCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Variable set created");
+        onOpenChange(false);
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -392,20 +365,21 @@ function VarSetCreateDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>新建变量集</DialogTitle>
+          <DialogTitle>New variable set</DialogTitle>
           <DialogDescription>
-            集合是变量的容器；创建后不可重命名（重建 + 回滚替代）。
+            A set is a container for variables; it cannot be renamed after
+            creation (recreate + rollback instead).
           </DialogDescription>
         </DialogHeader>
         <form
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            mutation.mutate();
+            create.mutate({ varSetId, visibility, description });
           }}
         >
           <div className="space-y-1.5">
-            <Label htmlFor="var-set-id">集合 ID</Label>
+            <Label htmlFor="var-set-id">Set ID</Label>
             <Input
               id="var-set-id"
               value={varSetId}
@@ -417,41 +391,42 @@ function VarSetCreateDialog({
               className="font-mono text-xs"
             />
             <p className="text-xs text-muted-foreground">
-              小写字母/数字/下划线，字母或下划线开头，≤40 字符；创建后不可修改。
+              Lowercase letters, digits, and underscores; must start with a
+              letter or underscore, ≤40 characters; immutable after creation.
             </p>
           </div>
           <div className="space-y-1.5">
-            <Label>可见性</Label>
+            <Label>Visibility</Label>
             <Select value={visibility} onValueChange={(v) => setVisibility(v as VarSetVisibilityInput)}>
               <SelectTrigger>
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="VAR_SET_VISIBILITY_PUBLIC">
-                  公开（public）— 任何持有 project_id 的客户端可匿名读取
+                  Public — readable anonymously by any client holding the project_id
                 </SelectItem>
                 <SelectItem value="VAR_SET_VISIBILITY_PRIVATE">
-                  私有（private）— 仅项目登录用户可见
+                  Private — visible to signed-in project users only
                 </SelectItem>
               </SelectContent>
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="var-set-description">描述（可选）</Label>
+            <Label htmlFor="var-set-description">Description (optional)</Label>
             <Input
               id="var-set-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               maxLength={256}
-              placeholder="客户端功能开关与阈值"
+              placeholder="Client feature flags and thresholds"
             />
           </div>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              取消
+              Cancel
             </Button>
-            <Button type="submit" disabled={mutation.isPending}>
-              {mutation.isPending ? "创建中…" : "创建"}
+            <Button type="submit" disabled={create.pending}>
+              {create.pending ? "Creating…" : "Create"}
             </Button>
           </div>
         </form>
@@ -465,13 +440,11 @@ function VarSetCreateDialog({
 // ---------------------------------------------------------------------------
 
 export function VarSetDetailPage() {
-  const { varSetId = "" } = useParams<{ varSetId: string }>();
+  const { varSetId = "" } = useParams({ strict: false });
   const navigate = useNavigate();
   const { projectId } = useAuth();
   const { role } = useAdminRole();
   const tz = useUserTimezone();
-  const queryClient = useQueryClient();
-  const invalidate = useInvalidateVarSet(varSetId);
   const platformAdmin = isPlatformAdmin(role);
 
   const [createVarOpen, setCreateVarOpen] = useState(false);
@@ -485,54 +458,72 @@ export function VarSetDetailPage() {
   const [diffA, setDiffA] = useState("");
   const [diffB, setDiffB] = useState("");
 
-  const varSetQuery = useQuery({
-    queryKey: ["runtime-var-set", projectId, varSetId],
-    queryFn: () => getVarSet(varSetId),
-    enabled: !!projectId && !!varSetId,
+  // 子视图 kit 化批：集合详情读换轨 useRecord、vars/versions 子列表换轨
+  // useCollectionData（整取方言 window: "all"）——id/scope 未就绪即自动停用
+  //（与旧 enabled: !!projectId && !!varSetId 同义）；失效 = var 级命令的
+  // invalidates 声明（kit 键全 kind 命中，legacy 前缀桥退役）。
+  const varSetRecord = useRecord(varSetsResource, {
+    id: varSetId || undefined,
+    scope: { projectId: projectId ?? undefined },
   });
-  const varsQuery = useQuery({
-    queryKey: ["runtime-vars", projectId, varSetId],
-    queryFn: () => listVars(varSetId),
-    enabled: !!projectId && !!varSetId,
+  const varsData = useCollectionData(runtimeVarsResource, {
+    scope: { projectId: projectId ?? undefined, varSetId: varSetId || undefined },
+    window: "all",
   });
-  const versionsQuery = useQuery({
-    queryKey: ["runtime-var-versions", projectId, varSetId],
-    queryFn: () => listVersions(varSetId),
-    enabled: !!projectId && !!varSetId,
+  const versionsData = useCollectionData(runtimeVarVersionsResource, {
+    scope: { projectId: projectId ?? undefined, varSetId: varSetId || undefined },
+    window: "all",
   });
 
-  const vars = varsQuery.data ?? [];
-  // 用 query 原始引用（跨渲染稳定）做 effect 依赖；`?? []` 的派生数组每次
-  // 渲染都是新身份，直接进 deps 会让 effect 每帧重跑。
-  const versionsRaw = versionsQuery.data;
-  const versions = versionsRaw ?? [];
+  const vars = varsData.rows;
+  // 行数组引用由 query data 单源派生（跨渲染稳定），可直接作 effect 依赖
+  //（无旧 `?? []` 派生数组每帧换身份问题）。
+  const versions = versionsData.rows;
 
-  const removeVar = useMutation({
-    mutationFn: (key: string) => deleteVar(varSetId, key),
-    onSuccess: () => {
-      toast.success("变量已删除");
-      invalidate();
-      setDeletingVarKey(null);
+  // 写路径命令化：var 级命令（varCreate/varRemove/rollback）的失效 = descriptor
+  // invalidates 声明（三资源 kit 键全 kind——详情 record/vars/versions 列表/
+  // 版本快照一并刷新，§12.10-② 存量前缀桥退役）。删除/回滚走 ConfirmDialog
+  //（无表单容器）——结果分支 toast。
+  const removeVar = useCommand(removeVarCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Variable deleted");
+        setDeletingVarKey(null);
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const removeSet = useMutation({
-    mutationFn: () => deleteVarSet(varSetId),
-    onSuccess: () => {
-      toast.success("变量集已删除");
-      queryClient.invalidateQueries({
-        queryKey: ["runtime-var-sets", projectId],
-      });
-      navigate("/console/runtime-vars");
+  const removeSet = useCommand(removeVarSetCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Variable set deleted");
+        navigate({ to: "/console/runtime-vars" });
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const rollbackMut = useMutation({
-    mutationFn: (targetRevision: number) => rollback(varSetId, targetRevision),
-    onSuccess: (created, target) => {
-      toast.success(`已回滚到版本 #${target}，产生新版本 #${created.revision}`);
-      invalidate();
-      setRollbackVersion(null);
+  const rollbackMut = useCommand(rollbackVarSetCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        if (rollbackVersion) {
+          toast.success(
+            `Rolled back to version #${rollbackVersion.revision}, created new version #${result.payload.revision}`
+          );
+        }
+        setRollbackVersion(null);
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -549,17 +540,17 @@ export function VarSetDetailPage() {
 
   // 版本对比缺省选中：A = 最老版（基准），B = 最新版。
   useEffect(() => {
-    if (!versionsRaw || versionsRaw.length === 0 || diffA || diffB) return;
-    const revs = versionsRaw.map((v) => v.revision);
+    if (versions.length === 0 || diffA || diffB) return;
+    const revs = versions.map((v) => v.revision);
     setDiffA(String(Math.min(...revs)));
     setDiffB(String(Math.max(...revs)));
-  }, [versionsRaw, diffA, diffB]);
+  }, [versions, diffA, diffB]);
 
   const diffReady =
     !!diffA && !!diffB && diffA !== diffB && versions.length >= 2;
 
-  if (varSetQuery.isLoading) return <DetailSkeleton />;
-  const varSet = varSetQuery.data;
+  if (varSetRecord.status === "loading") return <DetailSkeleton />;
+  const varSet = varSetRecord.data;
   if (!varSet) return <NotFound backTo="/console/runtime-vars" />;
 
   return (
@@ -567,30 +558,30 @@ export function VarSetDetailPage() {
       <SecretWarningBanner />
       <DetailPageWrapper
         title={varSet.var_set_id}
-        description={varSet.description || "运行时变量集"}
+        description={varSet.description || "Runtime variable set"}
         backTo="/console/runtime-vars"
       >
         <Card>
           <CardContent className="pt-6">
             <dl className="grid gap-4 sm:grid-cols-3">
               <div>
-                <dt className="text-sm text-muted-foreground">可见性</dt>
+                <dt className="text-sm text-muted-foreground">Visibility</dt>
                 <dd className="mt-1">
                   <VisibilityBadge visibility={varSet.visibility} />
                 </dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">当前版本</dt>
+                <dt className="text-sm text-muted-foreground">Current version</dt>
                 <dd className="mt-1 font-medium">#{varSet.revision}</dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">变量数</dt>
+                <dt className="text-sm text-muted-foreground">Variables</dt>
                 <dd className="mt-1 font-medium">
                   {varSet.var_count} / {VAR_COUNT_LIMIT}
                 </dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">总值尺寸</dt>
+                <dt className="text-sm text-muted-foreground">Total value size</dt>
                 <dd className="mt-1 font-medium">
                   {formatBytes(varSet.total_bytes)} / 1 MB
                 </dd>
@@ -600,7 +591,7 @@ export function VarSetDetailPage() {
                 <dd className="mt-1 font-mono text-sm break-all">{varSet.etag}</dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">更新时间</dt>
+                <dt className="text-sm text-muted-foreground">Updated at</dt>
                 <dd className="mt-1 font-medium">
                   {formatDateTime(varSet.updated_at, tz)}
                 </dd>
@@ -612,31 +603,31 @@ export function VarSetDetailPage() {
         {/* 区块 ①：变量编辑表格 */}
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0">
-            <CardTitle>变量（{vars.length}）</CardTitle>
+            <CardTitle>Variables ({vars.length})</CardTitle>
             {platformAdmin && (
               <Button size="sm" onClick={() => setCreateVarOpen(true)}>
                 <Plus className="h-4 w-4 mr-2" />
-                新建变量
+                New variable
               </Button>
             )}
           </CardHeader>
           <CardContent>
-            {varsQuery.isLoading ? (
+            {varsData.status === "loading" ? (
               <LoadingTable columns={5} />
             ) : vars.length === 0 ? (
               <EmptyState
-                title="暂无变量"
-                description="新建类型化变量，客户端将按集合全量拉取（ETag 轮询）"
+                title="No variables yet"
+                description="Create typed variables; clients fetch the whole set with ETag polling"
               />
             ) : (
               <Table>
                 <TableHeader>
                   <TableRow>
                     <TableHead>Key</TableHead>
-                    <TableHead>类型</TableHead>
-                    <TableHead>值</TableHead>
-                    <TableHead>更新时间</TableHead>
-                    {platformAdmin && <TableHead className="text-right">操作</TableHead>}
+                    <TableHead>Type</TableHead>
+                    <TableHead>Value</TableHead>
+                    <TableHead>Updated at</TableHead>
+                    {platformAdmin && <TableHead className="text-right">Actions</TableHead>}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -663,7 +654,7 @@ export function VarSetDetailPage() {
                                 variant="ghost"
                                 size="icon"
                                 onClick={() => setEditingVar(v)}
-                                title="编辑"
+                                title="Edit"
                               >
                                 <Pencil className="h-4 w-4" />
                               </Button>
@@ -671,7 +662,7 @@ export function VarSetDetailPage() {
                                 variant="ghost"
                                 size="icon"
                                 onClick={() => setDeletingVarKey(v.key)}
-                                title="删除"
+                                title="Delete"
                               >
                                 <Trash2 className="h-4 w-4 text-destructive" />
                               </Button>
@@ -690,13 +681,13 @@ export function VarSetDetailPage() {
         {/* 区块 ②：版本历史（保留最近 50 版，D11） */}
         <Card>
           <CardHeader className="space-y-4">
-            <CardTitle>版本历史（{versions.length}，保留最近 50 版）</CardTitle>
+            <CardTitle>Version history ({versions.length}, last 50 kept)</CardTitle>
             <div className="flex flex-wrap items-end gap-2">
               <div className="space-y-1">
-                <Label className="text-xs text-muted-foreground">旧版本（基准）</Label>
+                <Label className="text-xs text-muted-foreground">Old version (base)</Label>
                 <Select value={diffA} onValueChange={setDiffA}>
                   <SelectTrigger className="w-36">
-                    <SelectValue placeholder="选择版本" />
+                    <SelectValue placeholder="Select version" />
                   </SelectTrigger>
                   <SelectContent>
                     {versions.map((v) => (
@@ -708,10 +699,10 @@ export function VarSetDetailPage() {
                 </Select>
               </div>
               <div className="space-y-1">
-                <Label className="text-xs text-muted-foreground">新版本（对比）</Label>
+                <Label className="text-xs text-muted-foreground">New version (compare)</Label>
                 <Select value={diffB} onValueChange={setDiffB}>
                   <SelectTrigger className="w-36">
-                    <SelectValue placeholder="选择版本" />
+                    <SelectValue placeholder="Select version" />
                   </SelectTrigger>
                   <SelectContent>
                     {versions.map((v) => (
@@ -728,28 +719,28 @@ export function VarSetDetailPage() {
                 onClick={() => setDiffPair({ a: Number(diffA), b: Number(diffB) })}
               >
                 <ArrowRightLeft className="h-4 w-4 mr-2" />
-                对比两版
+                Compare versions
               </Button>
             </div>
           </CardHeader>
           <CardContent>
-            {versionsQuery.isLoading ? (
+            {versionsData.status === "loading" ? (
               <LoadingTable columns={6} />
             ) : versions.length === 0 ? (
               <EmptyState
-                title="暂无版本"
-                description="变量增删改与回滚会自动产生版本记录"
+                title="No versions yet"
+                description="Variable creates, updates, deletes, and rollbacks automatically produce version records"
               />
             ) : (
               <Table>
                 <TableHeader>
                   <TableRow>
-                    <TableHead>版本</TableHead>
-                    <TableHead>动作</TableHead>
-                    <TableHead>摘要</TableHead>
-                    <TableHead>操作者</TableHead>
-                    <TableHead>时间</TableHead>
-                    {platformAdmin && <TableHead className="text-right">操作</TableHead>}
+                    <TableHead>Version</TableHead>
+                    <TableHead>Action</TableHead>
+                    <TableHead>Summary</TableHead>
+                    <TableHead>Actor</TableHead>
+                    <TableHead>Time</TableHead>
+                    {platformAdmin && <TableHead className="text-right">Actions</TableHead>}
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -776,7 +767,7 @@ export function VarSetDetailPage() {
                                 variant="ghost"
                                 size="icon"
                                 onClick={() => setViewRevision(v.revision)}
-                                title="查看全文"
+                                title="View snapshot"
                               >
                                 <Eye className="h-4 w-4" />
                               </Button>
@@ -785,7 +776,7 @@ export function VarSetDetailPage() {
                                 size="icon"
                                 disabled={isCurrent}
                                 onClick={() => setRollbackVersion(v)}
-                                title={isCurrent ? "已是当前版本" : "回滚到此版本"}
+                                title={isCurrent ? "Already the current version" : "Roll back to this version"}
                               >
                                 <History className="h-4 w-4" />
                               </Button>
@@ -804,16 +795,16 @@ export function VarSetDetailPage() {
         {/* 区块 ③：集合设置 */}
         <Card>
           <CardHeader className="flex flex-row items-center justify-between space-y-0">
-            <CardTitle>集合设置</CardTitle>
+            <CardTitle>Set settings</CardTitle>
             {platformAdmin && (
               <div className="flex gap-2">
                 <Button variant="outline" size="sm" onClick={() => setSettingsOpen(true)}>
                   <Pencil className="h-4 w-4 mr-2" />
-                  编辑设置
+                  Edit settings
                 </Button>
                 <Button variant="destructive" size="sm" onClick={() => setDeleteSetOpen(true)}>
                   <Trash2 className="h-4 w-4 mr-2" />
-                  删除集合
+                  Delete set
                 </Button>
               </div>
             )}
@@ -821,18 +812,18 @@ export function VarSetDetailPage() {
           <CardContent>
             <dl className="grid gap-4 sm:grid-cols-2">
               <div>
-                <dt className="text-sm text-muted-foreground">可见性</dt>
+                <dt className="text-sm text-muted-foreground">Visibility</dt>
                 <dd className="mt-1">
                   <VisibilityBadge visibility={varSet.visibility} />
                   <p className="mt-1 text-xs text-muted-foreground">
                     {varSet.visibility === "VAR_SET_VISIBILITY_PRIVATE"
-                      ? "私有：仅项目登录用户可见，匿名客户端收到 404。"
-                      : "公开：任何持有 project_id 的客户端可匿名读取。"}
+                      ? "Private: visible to signed-in project users only; anonymous clients get a 404."
+                      : "Public: readable anonymously by any client holding the project_id."}
                   </p>
                 </dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">描述</dt>
+                <dt className="text-sm text-muted-foreground">Description</dt>
                 <dd className="mt-1 font-medium">{varSet.description || "—"}</dd>
               </div>
             </dl>
@@ -853,11 +844,13 @@ export function VarSetDetailPage() {
       <ConfirmDialog
         open={deletingVarKey !== null}
         onOpenChange={(o) => !o && setDeletingVarKey(null)}
-        title="确认删除变量"
-        description={`删除变量 ${deletingVarKey ?? ""} 会立即生效并产生一个新版本；客户端下次拉取将不再收到该变量。可通过版本回滚恢复。`}
-        confirmLabel="删除"
-        loading={removeVar.isPending}
-        onConfirm={() => deletingVarKey && removeVar.mutate(deletingVarKey)}
+        title="Delete variable"
+        description={`Deleting variable ${deletingVarKey ?? ""} takes effect immediately and produces a new version; clients will no longer receive it on their next fetch. You can restore it via version rollback.`}
+        confirmLabel="Delete"
+        loading={removeVar.pending}
+        onConfirm={() =>
+          deletingVarKey && removeVar.mutate({ varSetId, key: deletingVarKey })
+        }
       />
       <VersionSnapshotDialog
         varSetId={varSetId}
@@ -872,12 +865,13 @@ export function VarSetDetailPage() {
       <ConfirmDialog
         open={rollbackVersion !== null}
         onOpenChange={(o) => !o && setRollbackVersion(null)}
-        title={`确认回滚到版本 #${rollbackVersion?.revision ?? ""}`}
-        description={`将集合回滚到版本 #${rollbackVersion?.revision ?? ""}：当前全部变量会被该版本的快照整替，同时产生一个新的版本记录；目标版本本身保持不变。`}
-        confirmLabel="回滚"
-        loading={rollbackMut.isPending}
+        title={`Roll back to version #${rollbackVersion?.revision ?? ""}`}
+        description={`Rolling the set back to version #${rollbackVersion?.revision ?? ""} replaces all current variables with that version's snapshot and produces a new version record; the target version itself remains unchanged.`}
+        confirmLabel="Rollback"
+        loading={rollbackMut.pending}
         onConfirm={() =>
-          rollbackVersion && rollbackMut.mutate(rollbackVersion.revision)
+          rollbackVersion &&
+          rollbackMut.mutate({ varSetId, targetRevision: rollbackVersion.revision })
         }
       />
       <VarSetSettingsDialog
@@ -888,11 +882,11 @@ export function VarSetDetailPage() {
       <ConfirmDialog
         open={deleteSetOpen}
         onOpenChange={setDeleteSetOpen}
-        title="确认删除变量集"
-        description={`删除变量集 ${varSetId} 将连同全部变量与全部版本历史一起销毁（不可恢复）。此操作不可撤销。`}
-        confirmLabel="删除"
-        loading={removeSet.isPending}
-        onConfirm={() => removeSet.mutate()}
+        title="Delete variable set"
+        description={`Deleting variable set ${varSetId} destroys all its variables and the entire version history (irreversible). This action cannot be undone.`}
+        confirmLabel="Delete"
+        loading={removeSet.pending}
+        onConfirm={() => removeSet.mutate({ varSetId })}
       />
     </div>
   );
@@ -900,7 +894,9 @@ export function VarSetDetailPage() {
 
 // ---------------------------------------------------------------------------
 // 变量新建/编辑 Dialog（key 编辑时禁改；类型 select 切换值输入控件；json 用
-// textarea + 前端 JSON.parse 校验）
+// textarea）。命令化（useCommand×2，§12.3 裁决 8）：值展示形→oneof 提交形
+// 收敛与 JSON/整数校验在 descriptor run 内——rejected/conflict 走既有内联错
+// 误行（表单容器原样），失败通道 toast；失效 = descriptor invalidates 声明。
 // ---------------------------------------------------------------------------
 
 function VarFormDialog({
@@ -914,7 +910,6 @@ function VarFormDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const invalidate = useInvalidateVarSet(varSetId);
   const [key, setKey] = useState("");
   const [kind, setKind] = useState<VarKind>("string");
   const [str, setStr] = useState("");
@@ -922,13 +917,40 @@ function VarFormDialog({
   const [bool, setBool] = useState("false");
   const [json, setJson] = useState("");
   const [description, setDescription] = useState("");
-  const [error, setError] = useState<string | null>(null);
+
+  // 编辑 descriptor：key 闭包原实体（创建后不可改）；创建态实例惰性（不会被
+  // mutate——submit 分流）。
+  const settled = (
+    result: CommandResult<RuntimeVar> | null,
+    failure: ApiError | null
+  ) => {
+    if (result?.status === "ok") {
+      toast.success(editing ? "Variable updated" : "Variable created");
+      onOpenChange(false);
+    } else if (failure) {
+      toast.error(describeApiError(failure));
+    }
+    // rejected/conflict 不 toast——内联错误行呈现
+  };
+
+  const create = useCommand(createVarCommand, {
+    onSettled: settled,
+  });
+  const update = useCommand(editVarDescriptor(varSetId, editing?.key ?? ""), {
+    onSettled: settled,
+  });
+
+  const pending = editing ? update.pending : create.pending;
+  const result = editing ? update.result : create.result;
+  const error =
+    result != null && result.status !== "ok" ? result.message : null;
 
   // 仅在打开时同步一次编辑目标（依赖 [open] 而非 editing：背景 refetch 换掉
-  // vars 数组对象身份时不应重置正在填写的表单）。
+  // vars 数组对象身份时不应重置正在填写的表单）；命令结果态一并复位。
   useEffect(() => {
     if (!open) return;
-    setError(null);
+    create.reset();
+    update.reset();
     if (editing) {
       setKey(editing.key);
       const k = detectKind(editing.value);
@@ -956,43 +978,23 @@ function VarFormDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
 
-  const mutation = useMutation({
-    mutationFn: (value: RuntimeVarValueInput) =>
-      editing
-        ? updateVar(varSetId, editing.key, { value, description })
-        : createVar(varSetId, { key, value, description }),
-    onSuccess: () => {
-      toast.success(editing ? "变量已更新" : "变量已创建");
-      invalidate();
-      onOpenChange(false);
-    },
-  });
-
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{editing ? "修改变量" : "新建变量"}</DialogTitle>
+          <DialogTitle>{editing ? "Edit variable" : "New variable"}</DialogTitle>
           <DialogDescription>
-            类型创建时锁定，修改变更时可直接切换类型（携带完整新值）。
+            Type is locked at creation; when editing you can switch type directly
+            (provide the full new value).
           </DialogDescription>
         </DialogHeader>
         <form
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            const built = buildValueInput(kind, {
-              str,
-              num,
-              bool: bool === "true",
-              json,
-            });
-            if (!built.value) {
-              setError(built.error ?? "值不合法");
-              return;
-            }
-            setError(null);
-            mutation.mutate(built.value);
+            const form = { key, kind, str, num, bool, json, description };
+            if (editing) update.mutate({ ...form, varSetId });
+            else create.mutate({ ...form, varSetId });
           }}
         >
           <div className="space-y-1.5">
@@ -1009,12 +1011,13 @@ function VarFormDialog({
               className="font-mono text-xs"
             />
             <p className="text-xs text-muted-foreground">
-              小写字母/数字/下划线，字母或下划线开头，≤64 字符
-              {editing ? "；创建后不可修改" : ""}。
+              Lowercase letters, digits, and underscores; must start with a
+              letter or underscore, ≤64 characters
+              {editing ? "; immutable after creation" : ""}.
             </p>
           </div>
           <div className="space-y-1.5">
-            <Label>类型</Label>
+            <Label>Type</Label>
             <Select value={kind} onValueChange={(v) => setKind(v as VarKind)}>
               <SelectTrigger>
                 <SelectValue />
@@ -1029,12 +1032,12 @@ function VarFormDialog({
             </Select>
           </div>
           <div className="space-y-1.5">
-            <Label>值</Label>
+            <Label>Value</Label>
             {kind === "string" && (
               <Input
                 value={str}
                 onChange={(e) => setStr(e.target.value)}
-                placeholder="文本值"
+                placeholder="Text value"
               />
             )}
             {(kind === "integer" || kind === "float") && (
@@ -1068,27 +1071,28 @@ function VarFormDialog({
             )}
             {kind === "json" && (
               <p className="text-xs text-muted-foreground">
-                合法 JSON 文本（嵌套 ≤100 层，单值 ≤64KB），提交前会做格式校验。
+                Valid JSON text (nesting ≤100 levels, single value ≤64KB); format
+                is validated before submit.
               </p>
             )}
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="var-description">描述（可选）</Label>
+            <Label htmlFor="var-description">Description (optional)</Label>
             <Input
               id="var-description"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
               maxLength={256}
-              placeholder="新版结账页功能开关"
+              placeholder="Feature flag for the new checkout page"
             />
           </div>
           {error && <p className="text-sm text-destructive">{error}</p>}
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              取消
+              Cancel
             </Button>
-            <Button type="submit" disabled={mutation.isPending}>
-              {mutation.isPending ? "保存中…" : "保存"}
+            <Button type="submit" disabled={pending}>
+              {pending ? "Saving…" : "Save"}
             </Button>
           </div>
         </form>
@@ -1112,36 +1116,39 @@ function VersionSnapshotDialog({
 }) {
   const { projectId } = useAuth();
   const tz = useUserTimezone();
-  const { data, isLoading } = useQuery({
-    queryKey: ["runtime-var-version", projectId, varSetId, revision],
-    queryFn: () => getVersion(varSetId, revision!),
-    enabled: revision !== null,
+  // 版本快照详情读换轨 useRecord（子视图 kit 化批）：id = revision，未选版本
+  //（null → undefined）自动停用（与旧 enabled 同义）；404 → null 空态直出。
+  const versionRecord = useRecord(runtimeVarVersionResource, {
+    id: revision ?? undefined,
+    scope: { projectId: projectId ?? undefined, varSetId: varSetId || undefined },
   });
+  const data = versionRecord.data;
+  const isLoading = versionRecord.status === "loading";
 
   return (
     <Dialog open={revision !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-2xl">
         <DialogHeader>
-          <DialogTitle>版本 #{revision} 全文快照</DialogTitle>
+          <DialogTitle>Version #{revision} full snapshot</DialogTitle>
           <DialogDescription>
             {data?.version
               ? `${ACTION_LABEL[data.version.action] ?? data.version.action} · ${data.version.summary || "—"} · ${data.version.actor} · ${formatDateTime(data.version.created_at, tz)}`
-              : "该版本全部变量的快照（{key:{t,v,d,c}} 的展开）"}
+              : "Snapshot of all variables in this version (expansion of {key:{t,v,d,c}})"}
           </DialogDescription>
         </DialogHeader>
         {isLoading ? (
           <LoadingTable columns={4} />
         ) : !data || data.entries.length === 0 ? (
-          <EmptyState title="空快照" description="该版本没有任何变量" />
+          <EmptyState title="Empty snapshot" description="No variables in this version" />
         ) : (
           <div className="max-h-[60vh] overflow-auto">
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Key</TableHead>
-                  <TableHead>类型</TableHead>
-                  <TableHead>值</TableHead>
-                  <TableHead>描述</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Value</TableHead>
+                  <TableHead>Description</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -1239,23 +1246,23 @@ function VersionDiffDialog({
   onClose: () => void;
 }) {
   const { projectId } = useAuth();
-  const aQuery = useQuery({
-    queryKey: ["runtime-var-version", projectId, varSetId, pair?.a],
-    queryFn: () => getVersion(varSetId, pair!.a),
-    enabled: pair !== null,
+  // 两侧快照读换轨 useRecord（子视图 kit 化批）：revision 类参数
+  // `pair?.a ?? undefined`——未选对比对（null）自动停用（与旧 enabled 同义）。
+  const aRecord = useRecord(runtimeVarVersionResource, {
+    id: pair?.a ?? undefined,
+    scope: { projectId: projectId ?? undefined, varSetId: varSetId || undefined },
   });
-  const bQuery = useQuery({
-    queryKey: ["runtime-var-version", projectId, varSetId, pair?.b],
-    queryFn: () => getVersion(varSetId, pair!.b),
-    enabled: pair !== null,
+  const bRecord = useRecord(runtimeVarVersionResource, {
+    id: pair?.b ?? undefined,
+    scope: { projectId: projectId ?? undefined, varSetId: varSetId || undefined },
   });
 
   const diff = useMemo(() => {
-    if (!aQuery.data || !bQuery.data) return null;
-    return diffEntries(aQuery.data.entries, bQuery.data.entries);
-  }, [aQuery.data, bQuery.data]);
+    if (!aRecord.data || !bRecord.data) return null;
+    return diffEntries(aRecord.data.entries, bRecord.data.entries);
+  }, [aRecord.data, bRecord.data]);
 
-  const isLoading = aQuery.isLoading || bQuery.isLoading;
+  const isLoading = aRecord.status === "loading" || bRecord.status === "loading";
   const counts = useMemo(() => {
     if (!diff) return null;
     return {
@@ -1269,28 +1276,28 @@ function VersionDiffDialog({
     <Dialog open={pair !== null} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-3xl">
         <DialogHeader>
-          <DialogTitle>版本对比</DialogTitle>
+          <DialogTitle>Version diff</DialogTitle>
           <DialogDescription>
             {pair
-              ? `版本 #${pair.a} → 版本 #${pair.b}${counts ? `：新增 ${counts.added} · 删除 ${counts.removed} · 变更 ${counts.changed} · 未变 ${diff?.unchanged ?? 0} 个键` : ""}`
-              : "逐 key 新旧值对照（前端计算）"}
+              ? `Version #${pair.a} → version #${pair.b}${counts ? `: ${counts.added} added · ${counts.removed} removed · ${counts.changed} changed · ${diff?.unchanged ?? 0} keys unchanged` : ""}`
+              : "Key-by-key old/new value comparison (computed client-side)"}
           </DialogDescription>
         </DialogHeader>
         {isLoading ? (
           <LoadingTable columns={4} />
         ) : !diff ? (
-          <EmptyState title="无法加载对比" description="版本快照获取失败" />
+          <EmptyState title="Failed to load diff" description="Failed to fetch version snapshots" />
         ) : diff.rows.length === 0 ? (
-          <EmptyState title="两版本内容完全一致" description="没有任何键发生新增、删除或变更" />
+          <EmptyState title="The two versions are identical" description="No keys were added, removed, or changed" />
         ) : (
           <div className="max-h-[60vh] overflow-auto">
             <Table>
               <TableHeader>
                 <TableRow>
                   <TableHead>Key</TableHead>
-                  <TableHead>旧值（#{pair?.a}）</TableHead>
-                  <TableHead>新值（#{pair?.b}）</TableHead>
-                  <TableHead>变化</TableHead>
+                  <TableHead>Old value (#{pair?.a})</TableHead>
+                  <TableHead>New value (#{pair?.b})</TableHead>
+                  <TableHead>Change</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -1306,12 +1313,12 @@ function VersionDiffDialog({
                       <DiffValueCell entry={row.b} />
                     </TableCell>
                     <TableCell className="align-top">
-                      {row.status === "added" && <Badge>新增</Badge>}
+                      {row.status === "added" && <Badge>Added</Badge>}
                       {row.status === "removed" && (
-                        <Badge variant="destructive">删除</Badge>
+                        <Badge variant="destructive">Removed</Badge>
                       )}
                       {row.status === "changed" && (
-                        <Badge variant="secondary">变更</Badge>
+                        <Badge variant="secondary">Changed</Badge>
                       )}
                     </TableCell>
                   </TableRow>
@@ -1338,7 +1345,6 @@ function VarSetSettingsDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const invalidate = useInvalidateVarSet(varSet.var_set_id);
   const [visibility, setVisibility] = useState<VarSetVisibilityInput>(
     toVisibility(varSet.visibility)
   );
@@ -1353,18 +1359,20 @@ function VarSetSettingsDialog({
     }
   }, [open, varSet]);
 
-  const save = useMutation({
-    mutationFn: () =>
-      updateVarSet(varSet.var_set_id, {
-        // proto3 optional：未变化的 visibility 不发送 = 不修改。
-        visibility:
-          visibility !== toVisibility(varSet.visibility) ? visibility : undefined,
-        description,
-      }),
-    onSuccess: () => {
-      toast.success("集合设置已更新");
-      invalidate();
-      onOpenChange(false);
+  // 命令化：visibility diff（未变化不发送）归 descriptor（闭包原实体，LWW
+  // 无 OCC 前置守卫）；失效 = descriptor invalidates（var-sets 全 kind——列表
+  // 与详情 record 一并刷新，§12.10-② 存量前缀桥退役）；结果分支无表单容器
+  // → toast。
+  const save = useCommand(editVarSetDescriptor(varSet), {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Set settings updated");
+        onOpenChange(false);
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -1376,9 +1384,10 @@ function VarSetSettingsDialog({
       <Dialog open={open} onOpenChange={onOpenChange}>
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
-            <DialogTitle>编辑集合设置</DialogTitle>
+            <DialogTitle>Edit set settings</DialogTitle>
             <DialogDescription>
-              元数据变更不产生版本记录、不影响客户端 ETag。
+              Metadata changes do not create version records and do not affect
+              client ETags.
             </DialogDescription>
           </DialogHeader>
           <form
@@ -1389,11 +1398,11 @@ function VarSetSettingsDialog({
                 setConfirmOpen(true);
                 return;
               }
-              save.mutate();
+              save.mutate({ visibility, description });
             }}
           >
             <div className="space-y-1.5">
-              <Label>可见性</Label>
+              <Label>Visibility</Label>
               <Select
                 value={visibility}
                 onValueChange={(v) => setVisibility(v as VarSetVisibilityInput)}
@@ -1403,35 +1412,36 @@ function VarSetSettingsDialog({
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="VAR_SET_VISIBILITY_PUBLIC">
-                    公开（public）— 任何持有 project_id 的客户端可匿名读取
+                    Public — readable anonymously by any client holding the project_id
                   </SelectItem>
                   <SelectItem value="VAR_SET_VISIBILITY_PRIVATE">
-                    私有（private）— 仅项目登录用户可见
+                    Private — visible to signed-in project users only
                   </SelectItem>
                 </SelectContent>
               </Select>
               {visibilityChanged && (
                 <p className="text-xs text-amber-600">
-                  可见性切换是破坏性操作，保存前需二次确认。
+                  Changing visibility is a destructive operation; a second
+                  confirmation is required before saving.
                 </p>
               )}
             </div>
             <div className="space-y-1.5">
-              <Label htmlFor="settings-description">描述</Label>
+              <Label htmlFor="settings-description">Description</Label>
               <Input
                 id="settings-description"
                 value={description}
                 onChange={(e) => setDescription(e.target.value)}
                 maxLength={256}
-                placeholder="客户端功能开关与阈值"
+                placeholder="Client feature flags and thresholds"
               />
             </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-                取消
+                Cancel
               </Button>
-              <Button type="submit" disabled={save.isPending}>
-                {save.isPending ? "保存中…" : "保存"}
+              <Button type="submit" disabled={save.pending}>
+                {save.pending ? "Saving…" : "Save"}
               </Button>
             </div>
           </form>
@@ -1441,26 +1451,26 @@ function VarSetSettingsDialog({
         <ConfirmDialog
           open={confirmOpen}
           onOpenChange={setConfirmOpen}
-          title="确认切换为公开"
-          description="切换后整个变量集（含全部当前值）将对任何持有 project_id 的客户端公开，无需登录即可读取。请确认其中不含敏感信息。"
-          confirmLabel="切换为公开"
-          loading={save.isPending}
+          title="Switch to public"
+          description="After switching, the entire variable set (including all current values) becomes readable by any client holding the project_id, no sign-in required. Confirm that it contains no sensitive information."
+          confirmLabel="Switch to public"
+          loading={save.pending}
           onConfirm={() => {
             setConfirmOpen(false);
-            save.mutate();
+            save.mutate({ visibility, description });
           }}
         />
       ) : (
         <ConfirmDialog
           open={confirmOpen}
           onOpenChange={setConfirmOpen}
-          title="确认切换为私有"
-          description="切换后匿名客户端将立即收到 404，App 会回退到内置默认值或本地缓存的 last-known-good 配置，直到用户登录。"
-          confirmLabel="切换为私有"
-          loading={save.isPending}
+          title="Switch to private"
+          description="After switching, anonymous clients immediately receive a 404; the app falls back to built-in defaults or locally cached last-known-good configuration until the user signs in."
+          confirmLabel="Switch to private"
+          loading={save.pending}
           onConfirm={() => {
             setConfirmOpen(false);
-            save.mutate();
+            save.mutate({ visibility, description });
           }}
         />
       )}

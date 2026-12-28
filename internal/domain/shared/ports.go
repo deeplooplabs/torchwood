@@ -9,8 +9,10 @@ import (
 	"github.com/torchwoodcloud/torchwood/internal/domain/events"
 )
 
-// QueueFunctionsExecutions 是函数异步执行的队列名（Redis Stream，至少一次）。
-const QueueFunctionsExecutions = "torchwood:queue:functions-executions"
+// QueueFunctionsInvocations 是函数异步调用的队列名（Redis Stream，至少一次；
+// v4 §2 重命名：functions-executions → functions-invocations，内部验证期
+// 无兼容负担）。
+const QueueFunctionsInvocations = "torchwood:queue:functions-invocations"
 
 // 事件脊柱 Stream 与函数事件触发器消费（v2 阶段④ §4.5 + functions-v3 §4.2）。
 const (
@@ -24,9 +26,16 @@ const (
 	EventsGroupFunctionsTriggers = "functions-triggers"
 	// FunctionsEventLastSeqKey 是函数事件触发的自管消费水位（Redis 键）：
 	// 每批 XACK 后推进（单调不回退）。Stream 条目 ID 是 XADD 自动生成
-	// （不含 seq 语义），停机补投的 gap 判定依赖该水位而非消费组
+	//（不含 seq 语义），停机补投的 gap 判定依赖该水位而非消费组
 	// last-delivered-id（v3 §4.2/D12 对抗审查修正）。
 	FunctionsEventLastSeqKey = "torchwood:fnevent:lastseq"
+	// EventsGroupWebhooks 是 Webhooks 订阅的消费组名（functions-v4.md §6，
+	// D5）：与 functions-triggers 同模式（XREADGROUP、at-least-once、停机
+	// 补投经 outbox 按 seq 区间回放），独立组互不干扰。
+	EventsGroupWebhooks = "webhooks"
+	// WebhooksEventLastSeqKey 是 Webhooks 消费的自管消费水位（Redis 键，
+	// 每批 XACK 后单调推进；停机补投的 gap 判定同 FunctionsEventLastSeqKey）。
+	WebhooksEventLastSeqKey = "torchwood:wh:lastseq"
 )
 
 // Queue 是异步任务队列端口（A7 修复：至少一次）。
@@ -91,15 +100,15 @@ type RealtimeConn struct {
 	// slowClosed 置位后连接视为已断开（后续入队直接失败）。
 	slowClosed atomic.Bool
 	// OnSlow 由 handler 侧注入：满水位时被调用恰一次（参数 = lastSeq），
-	// 实现必须非阻塞。nil 时 TrySend 退化为旧丢帧语义（测试桩兼容）。
+	// 实现必须非阻塞。必须注入——nil 在满水位路径是空指针调用，构造方
+	// （handler / 测试桩）一律显式提供。
 	OnSlow func(lastSeq int64)
 }
 
 // TrySend 非阻塞入队一帧；成功入队后才上抬 lastSeq 游标（断开 reason 的
 // seq 必须是「确实已入队」的最后一帧——失败帧不计入，否则客户端从该
 // seq 续传会漏掉未投递帧）。返回 false 表示连接已慢断开（或本次触发
-// 断开）。OnSlow 为 nil（旧语义）时满载丢帧并返回 true——调用方以返回
-// 值区分「已入队」与「断开」，丢帧路径由调用方自行计数。
+// 断开）。
 func (c *RealtimeConn) TrySend(frame map[string]any, seq int64) bool {
 	if c.slowClosed.Load() {
 		return false
@@ -109,14 +118,10 @@ func (c *RealtimeConn) TrySend(frame map[string]any, seq int64) bool {
 		c.RaiseLastSeq(seq)
 		return true
 	default:
-		if c.OnSlow != nil {
-			if c.slowClosed.CompareAndSwap(false, true) {
-				c.OnSlow(c.lastSeq.Load())
-			}
-			return false
+		if c.slowClosed.CompareAndSwap(false, true) {
+			c.OnSlow(c.lastSeq.Load())
 		}
-		// 旧语义（无 OnSlow）：丢帧续命，连接保持。
-		return true
+		return false
 	}
 }
 

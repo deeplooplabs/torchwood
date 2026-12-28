@@ -1,41 +1,43 @@
+import { useCallback, useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
 import {
-  useCallback,
-  useState,
-} from "react";
-import {
-  Link,
-  useNavigate,
-  useParams,
-} from "react-router-dom";
-import {
-  useQuery,
-  useMutation,
-  useQueryClient,
-} from "@tanstack/react-query";
+  useCollection,
+  useCommand,
+  useRecord,
+  invalidateAfterCommand,
+} from "@lynxland/uikit-core";
 import { toast } from "sonner";
 import { Plus } from "lucide-react";
+import type { LegacyColumnDef } from "@tanstack/react-table/legacy";
 import {
-  listDatabases,
-  getDatabase,
-  createDatabase,
   deleteDatabase,
-  listCollections,
   deleteCollection,
   type Database,
   type Collection,
 } from "@/api/databases";
+import {
+  createDatabaseCommand,
+  removeCollectionCommand,
+  removeDatabaseCommand,
+  collectionsResource,
+  collectionsSearch,
+  databasesResource,
+  databasesSearch,
+} from "@/kit/databases";
+import { describeApiError } from "@/kit/errors";
 import { useAuth } from "@/hooks/useAuth";
 import {
   useAdminRole,
   isPlatformAdmin,
 } from "@/hooks/useAdminRole";
-import { useServerPaging } from "@/hooks/useServerPaging";
 import { useUserTimezone } from "@/hooks/useTimezone";
 import { formatDateTime } from "@/lib/datetime";
-import { ResourceListPage } from "@/components/list/ResourceListPage";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import type { ColumnDef } from "@/components/list/DataTable";
+import { Input } from "@/components/ui/input";
+import { CardTitle } from "@/components/ui/card";
 import {
   FormPageWrapper,
   FormField,
@@ -47,164 +49,234 @@ import {
   RowDeleteButton,
   DeleteButton,
 } from "@/components/resource/shared";
+import { DataTable } from "@/components/kit/query/data-table";
+import { KeysetPagination } from "@/components/kit/query/keyset-pagination";
+import { PAGE_SIZE_OPTIONS } from "@/api/pagination";
+import { ListPage as KitListPage } from "@/components/kit/query/list-page";
 
-// 模块级 columns 无法用 hook，工厂化注入管理员时区偏好。
-const dbColumns = (tz: string): ColumnDef<Database>[] => [
-  {
-    key: "id",
-    header: "ID",
-    className: "font-mono text-xs max-w-[140px] truncate",
-    cell: (d) => d.id,
-  },
-  { key: "name", header: "名称", cell: (d) => d.name },
-  {
-    key: "created",
-    header: "创建时间",
-    cell: (d) => formatDateTime(d.created_at, tz),
-  },
-];
+// 列表 fleet 化（§12.9-2）：databases 顶层列表与 Database 详情内嵌的
+// collections 列表换轨 useCollection（游标/页大小进 URL，分页栈 = 浏览器
+// 历史）；页内当前页搜索保持本地态（旧页语义）；选择态受控归页面。
+// 建删命令化：kit 列表键随资源命令 ok 自动失效；存量前缀键由资源
+// legacyKeys 声明桥（§12.10-②，页面 onSettled 手动桥退役）。批量 N 连发
+// 保持聚合直调形态（Promise.allSettled + 汇总 toast；失效经
+// invalidateAfterCommand 复用资源句柄声明——kit 键 + 存量前缀一并失效）。
 
 export function DatabasesListPage() {
   const { projectId } = useAuth();
   const { role } = useAdminRole();
   const tz = useUserTimezone();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [search, setSearch] = useState("");
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const platformAdmin = isPlatformAdmin(role);
 
-  const paging = useServerPaging();
-  const { data, isLoading } = useQuery({
-    queryKey: ["databases", projectId, paging.pageSize, paging.pageToken],
-    queryFn: () => listDatabases({ pageSize: paging.pageSize, pageToken: paging.pageToken }),
-    enabled: !!projectId,
-    placeholderData: (prev) => prev,
+  // scope/enabled 不再逐处传（§12.10-③）：资源声明了 projectId，Provider
+  // 单源 + 未就绪自动停用。
+  const list = useCollection(databasesResource, {
+    from: "/console/databases",
+    search: databasesSearch,
   });
-  const databases = data?.rows ?? [];
 
-  const remove = useMutation({
-    mutationFn: (id: string) => deleteDatabase(id),
-    onSuccess: () => {
-      toast.success("Database 已删除");
-      queryClient.invalidateQueries({ queryKey: ["databases", projectId] });
+  // 行删除命令化：失效 = kit 键 + 存量前缀（resource.legacyKeys 声明）。
+  // RowDeleteButton 无表单容器——结果分支 toast。
+  const remove = useCommand(removeDatabaseCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Database deleted");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const getSearchText = useCallback((d: Database) => `${d.id} ${d.name}`, []);
+  const getSearchText = useCallback(
+    (d: Database) => `${d.id} ${d.name}`.toLowerCase(),
+    []
+  );
+  const shown =
+    search === ""
+      ? list.rows
+      : list.rows.filter((d) => getSearchText(d).includes(search.toLowerCase()));
+  // 搜索过滤的句柄视图（页面投影——四态/分页以服务端句柄为准，表体吃过滤行）
+  const shownList = useMemo(() => ({ ...list, rows: shown }), [list, shown]);
 
-  const handleBulkDelete = async (selected: Database[], clear: () => void) => {
+  const toggleRow = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAll = (visibleIds: string[]) =>
+    setSelectedIds((prev) =>
+      new Set(visibleIds.length > 0 && visibleIds.every((id) => prev.has(id)) ? [] : visibleIds)
+    );
+  const selectedDatabases = list.rows.filter((d) => selectedIds.has(d.id));
+
+  const handleBulkDelete = async () => {
     setBulkDeleting(true);
     try {
       // 单条失败由页面汇总展示，跳过全局 toast 避免刷屏（R11-P2-8）。
       const results = await Promise.allSettled(
-        selected.map((d) => deleteDatabase(d.id, { __skipToast: true }))
+        selectedDatabases.map((d) => deleteDatabase(d.id, { __skipToast: true }))
       );
       const failed = results.filter((r) => r.status === "rejected").length;
       const succeeded = results.length - failed;
       if (failed > 0) {
-        toast.error(`删除完成：成功 ${succeeded} 个，失败 ${failed} 个`);
+        toast.error(`Delete completed: ${succeeded} succeeded, ${failed} failed`);
       } else {
-        toast.success(`已删除 ${selected.length} 个 Database`);
+        toast.success(`Deleted ${selectedDatabases.length} databases`);
       }
-      queryClient.invalidateQueries({ queryKey: ["databases", projectId] });
-      clear();
+      // 直调批量路径无命令容器：失效经 invalidateAfterCommand 复用资源句柄
+      // 声明（kit 键刷新列表 + 连带集合缓存失活，allScopes 级联）。
+      invalidateAfterCommand(queryClient, removeDatabaseCommand, {
+        projectId: projectId ?? undefined,
+      });
+      setSelectedIds(new Set());
     } finally {
       setBulkDeleting(false);
     }
   };
 
-  return (
-    <ResourceListPage
-      title="Databases"
-      description="管理数据库与集合"
-      searchPlaceholder="搜索数据库名称或 ID..."
-      isLoading={isLoading}
-      items={databases}
-      columns={dbColumns(tz)}
-      getSearchText={getSearchText}
-      serverPaging={{
-        page: paging.page,
-        pageSize: paging.pageSize,
-        hasPrev: paging.hasPrev,
-        hasNext: !!data?.nextPageToken,
-        onPrev: paging.goPrev,
-        onNext: () => paging.goNext(data?.nextPageToken),
-        onPageSizeChange: paging.setPageSize,
-      }}
-      detailPath={(d) => `/console/databases/${d.id}`}
-      toolbarActions={
-        platformAdmin ? (
-          <Button asChild>
-            <Link to="/console/databases/new">
-              <Plus className="h-4 w-4 mr-2" />
-              新建 Database
-            </Link>
-          </Button>
-        ) : undefined
-      }
-      selectionActions={
-        platformAdmin
-          ? (selected, clear) => (
-              <BulkDeleteButton
-                count={selected.length}
-                loading={bulkDeleting}
-                onConfirm={() => handleBulkDelete(selected, clear)}
+  const tableColumns: LegacyColumnDef<Database, unknown>[] = [
+    {
+      id: "id",
+      header: "ID",
+      cell: ({ row }) => (
+        <span className="inline-block max-w-[140px] truncate font-mono text-xs">
+          {row.original.id}
+        </span>
+      ),
+    },
+    { id: "name", header: "Name", cell: ({ row }) => row.original.name },
+    {
+      id: "created",
+      header: "Created",
+      cell: ({ row }) => formatDateTime(row.original.created_at, tz),
+    },
+    ...(platformAdmin
+      ? [
+          {
+            id: "actions",
+            header: "Actions",
+            cell: ({ row }: { row: { original: Database } }) => (
+              <RowDeleteButton
+                onConfirm={() => remove.mutate({ id: row.original.id })}
+                loading={remove.pending}
               />
-            )
-          : undefined
-      }
-      rowActions={
-        platformAdmin
-          ? (d) => (
-              <RowDeleteButton onConfirm={() => remove.mutate(d.id)} loading={remove.isPending} />
-            )
-          : undefined
-      }
-      emptyTitle="暂无 Database"
-      emptyDescription="创建第一个 Database"
-      emptyAction={
-        platformAdmin ? (
-          <Button asChild>
-            <Link to="/console/databases/new">新建 Database</Link>
-          </Button>
-        ) : undefined
-      }
-    />
+            ),
+          } satisfies LegacyColumnDef<Database, unknown>,
+        ]
+      : []),
+  ];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Databases" description="Manage databases and collections" />
+
+      <KitListPage
+        list={shownList}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2 px-4 pb-2 pt-2">
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by name or ID on this page…"
+              className="h-8 w-56"
+            />
+            {selectedDatabases.length > 0 && platformAdmin ? (
+              <BulkDeleteButton
+                count={selectedDatabases.length}
+                loading={bulkDeleting}
+                onConfirm={() => void handleBulkDelete()}
+              />
+            ) : null}
+            {platformAdmin ? (
+              <Button asChild className="ml-auto">
+                <Link to="/console/databases/new">
+                  <Plus className="h-4 w-4 mr-2" />
+                  New Database
+                </Link>
+              </Button>
+            ) : null}
+          </div>
+        }
+        pagination={
+          <div className="px-4 pb-4">
+            <KeysetPagination list={list} pageSizeOptions={PAGE_SIZE_OPTIONS} />
+          </div>
+        }
+        emptyTitle={search !== "" ? "No matching databases" : "No databases yet"}
+        emptyDescription={
+          search !== ""
+            ? "Adjust your search, or clear it to restore all rows on this page"
+            : "Create your first database"
+        }
+        emptyAction={
+          platformAdmin ? (
+            <Button asChild size="sm">
+              <Link to="/console/databases/new">New Database</Link>
+            </Button>
+          ) : undefined
+        }
+      >
+        <div className="px-6 pb-2 pt-2">
+          <DataTable
+            list={shownList}
+            columns={tableColumns}
+            getRowId={(d) => d.id}
+            onRowClick={(d) => navigate({ to: `/console/databases/${d.id}` })}
+            selection={
+              platformAdmin
+                ? { selectedIds, onToggle: toggleRow, onToggleAll: toggleAll }
+                : undefined
+            }
+          />
+        </div>
+      </KitListPage>
+    </div>
   );
 }
 
 export function DatabaseNewPage() {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const { projectId } = useAuth();
   const { role } = useAdminRole();
   const [name, setName] = useState("");
   const [id, setId] = useState("");
 
-  const mutation = useMutation({
-    mutationFn: createDatabase,
-    onSuccess: (db) => {
-      toast.success("Database 创建成功");
-      queryClient.invalidateQueries({ queryKey: ["databases", projectId] });
-      navigate(`/console/databases/${db.id}`);
+  // 命令化：ok 后失效 = kit 键 + 存量前缀（resource.legacyKeys 声明）；
+  // 结果分支 toast（FormPageWrapper 无结果盒）。
+  const create = useCommand(createDatabaseCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Database created");
+        navigate({ to: `/console/databases/${result.payload.id}` });
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
   return (
     <FormPageWrapper
-      title="新建 Database"
+      title="New Database"
       backTo="/console/databases"
-      submitLabel="创建"
+      submitLabel="Create"
       onSubmit={(e) => {
         e.preventDefault();
-        mutation.mutate({
-          id,
-          name,
-        });
+        create.mutate({ id, name });
       }}
-      loading={mutation.isPending}
+      loading={create.pending}
       submitDisabled={!isPlatformAdmin(role)}
     >
-      <FormField id="name" label="名称" value={name} onChange={setName} required placeholder="Production DB" />
+      <FormField id="name" label="Name" value={name} onChange={setName} required placeholder="Production DB" />
       <FormField
         id="id"
         label="ID"
@@ -212,92 +284,150 @@ export function DatabaseNewPage() {
         onChange={setId}
         required
         placeholder="app"
-        hint="小写字母开头，仅小写字母与数字，最长 28。创建后不可改。"
+        hint="Must start with a lowercase letter; lowercase letters and digits only, up to 28 characters. Cannot be changed after creation."
       />
     </FormPageWrapper>
   );
 }
 
 export function DatabaseDetailPage() {
-  const { dbId } = useParams<{ dbId: string }>();
+  const { dbId } = useParams({ strict: false });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { projectId } = useAuth();
   const { role } = useAdminRole();
   const tz = useUserTimezone();
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [search, setSearch] = useState("");
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const platformAdmin = isPlatformAdmin(role);
 
-  const { data: database, isLoading: dbLoading } = useQuery({
-    queryKey: ["databases", dbId],
-    queryFn: () => getDatabase(dbId!),
-    enabled: !!dbId,
+  // 详情读换轨 useRecord（子视图 kit 化批）：id 未就绪即停用（与旧 enabled
+  // 同义）；projectId 未就绪由声明键自动停用；404 → null 走 NotFound 分支。
+  const databaseRecord = useRecord(databasesResource, {
+    id: dbId ?? undefined,
+    scope: { projectId: projectId ?? undefined },
+  });
+  const database = databaseRecord.data;
+  const dbLoading = databaseRecord.status === "loading";
+
+  // 嵌套 from = Database 详情完整路径；dbId 进 scope（显式全量——嵌套 scope
+  // 是替换语义；projectId 未就绪由资源声明的 scope 键自动停用）。
+  const collList = useCollection(collectionsResource, {
+    from: "/console/databases/$dbId",
+    search: collectionsSearch,
+    scope: { projectId: projectId ?? undefined, dbId: dbId ?? undefined },
   });
 
-  const collPaging = useServerPaging();
-  const { data: collPage, isLoading: collLoading } = useQuery({
-    queryKey: ["collections", dbId, collPaging.pageSize, collPaging.pageToken],
-    queryFn: () =>
-      listCollections(dbId!, { pageSize: collPaging.pageSize, pageToken: collPaging.pageToken }),
-    enabled: !!dbId,
-    placeholderData: (prev) => prev,
-  });
-  const collections = collPage?.rows ?? [];
-
-  const removeDb = useMutation({
-    mutationFn: (id: string) => deleteDatabase(id),
-    onSuccess: () => {
-      toast.success("Database 已删除");
-      queryClient.invalidateQueries({ queryKey: ["databases", projectId] });
-      navigate("/console/databases");
+  // 删除命令化：失效 = kit 键 + 存量前缀（两资源各自 legacyKeys 声明）。
+  // 结果分支 toast。
+  const removeDb = useCommand(removeDatabaseCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Database deleted");
+        navigate({ to: "/console/databases" });
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const removeColl = useMutation({
-    mutationFn: (collId: string) => deleteCollection(dbId!, collId),
-    onSuccess: () => {
-      toast.success("Collection 已删除");
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId] });
+  const removeColl = useCommand(removeCollectionCommand, {
+    // 0.4.0 类型执法：显式命令 scope 必须覆盖声明键全集；参数/项目未就绪时
+    // 命令不可达，scope 缺省走 Provider 解析链。
+    scope: projectId && dbId ? { projectId, dbId } : undefined,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Collection deleted");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const collColumns: ColumnDef<Collection>[] = [
+  const collColumns: LegacyColumnDef<Collection, unknown>[] = [
     {
-      key: "id",
+      id: "id",
       header: "ID",
-      className: "font-mono text-xs max-w-[140px] truncate",
-      cell: (c) => (
+      cell: ({ row }) => (
         <span className="flex items-center gap-2">
-          <span className="truncate">{c.id}</span>
+          <span className="inline-block max-w-[140px] truncate font-mono text-xs">
+            {row.original.id}
+          </span>
           {/* 系统集合已不经 Databases 页列出（在 tw_<project>，走 Users/Storage/Groups）；徽章仅兜底 is_system。 */}
-          {c.is_system && <Badge variant="secondary">系统</Badge>}
+          {row.original.is_system && <Badge variant="secondary">System</Badge>}
         </span>
       ),
     },
-    { key: "name", header: "名称", cell: (c) => c.name },
+    { id: "name", header: "Name", cell: ({ row }) => row.original.name },
     {
-      key: "attributes",
+      id: "attributes",
       header: "Attributes",
-      cell: (c) => <Badge variant="secondary">{c.attributes.length}</Badge>,
+      cell: ({ row }) => (
+        <Badge variant="secondary">{row.original.attributes.length}</Badge>
+      ),
     },
     {
-      key: "indexes",
+      id: "indexes",
       header: "Indexes",
-      cell: (c) => <Badge variant="secondary">{c.indexes.length}</Badge>,
+      cell: ({ row }) => <Badge variant="secondary">{row.original.indexes.length}</Badge>,
     },
+    ...(platformAdmin
+      ? [
+          {
+            id: "actions",
+            header: "Actions",
+            cell: ({ row }: { row: { original: Collection } }) =>
+              row.original.is_system ? null : (
+                <RowDeleteButton
+                  onConfirm={() =>
+                    removeColl.mutate({ dbId: dbId!, collId: row.original.id })
+                  }
+                  loading={removeColl.pending}
+                />
+              ),
+          } satisfies LegacyColumnDef<Collection, unknown>,
+        ]
+      : []),
   ];
 
   const getCollSearchText = useCallback(
-    (c: Collection) => `${c.id} ${c.name}`,
+    (c: Collection) => `${c.id} ${c.name}`.toLowerCase(),
     []
   );
+  const shownColls =
+    search === ""
+      ? collList.rows
+      : collList.rows.filter((c) => getCollSearchText(c).includes(search.toLowerCase()));
+  const shownCollList = useMemo(
+    () => ({ ...collList, rows: shownColls }),
+    [collList, shownColls]
+  );
 
-  const handleBulkDeleteColl = async (selected: Collection[], clear: () => void) => {
+  const toggleRow = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAll = (visibleIds: string[]) =>
+    setSelectedIds((prev) =>
+      new Set(visibleIds.length > 0 && visibleIds.every((id) => prev.has(id)) ? [] : visibleIds)
+    );
+  const selectedCollections = collList.rows.filter((c) => selectedIds.has(c.id));
+
+  const handleBulkDeleteColl = async () => {
     setBulkDeleting(true);
     try {
-      const deletable = selected.filter((c) => !c.is_system);
+      // 系统集合不可删（选择面已禁选，此处兜底过滤）。
+      const deletable = selectedCollections.filter((c) => !c.is_system);
       if (deletable.length === 0) {
-        clear();
+        setSelectedIds(new Set());
         return;
       }
       // 单条失败由页面汇总展示，跳过全局 toast 避免刷屏（R11-P2-8）。
@@ -307,12 +437,17 @@ export function DatabaseDetailPage() {
       const failed = results.filter((r) => r.status === "rejected").length;
       const succeeded = results.length - failed;
       if (failed > 0) {
-        toast.error(`删除完成：成功 ${succeeded} 个，失败 ${failed} 个`);
+        toast.error(`Delete completed: ${succeeded} succeeded, ${failed} failed`);
       } else {
-        toast.success(`已删除 ${deletable.length} 个 Collection`);
+        toast.success(`Deleted ${deletable.length} collections`);
       }
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId] });
-      clear();
+      // 直调批量路径无命令容器：失效经 invalidateAfterCommand 复用资源句柄
+      // 声明（kit collections 键刷新列表与详情 record）。
+      invalidateAfterCommand(queryClient, removeCollectionCommand, {
+        projectId: projectId ?? undefined,
+        dbId: dbId ?? undefined,
+      });
+      setSelectedIds(new Set());
     } finally {
       setBulkDeleting(false);
     }
@@ -325,13 +460,13 @@ export function DatabaseDetailPage() {
     <div className="space-y-6">
       <DetailPageWrapper
         title={database.name}
-        description="Database 详情与 Collection 管理"
+        description="Database details and collection management"
         backTo="/console/databases"
         actions={
           platformAdmin ? (
             <DeleteButton
-              onConfirm={() => removeDb.mutate(database.id)}
-              loading={removeDb.isPending}
+              onConfirm={() => removeDb.mutate({ id: database.id })}
+              loading={removeDb.pending}
             />
           ) : undefined
         }
@@ -339,74 +474,80 @@ export function DatabaseDetailPage() {
         <DetailGrid
           items={[
             { label: "ID", value: database.id, mono: true },
-            { label: "名称", value: database.name },
-            { label: "创建时间", value: formatDateTime(database.created_at, tz) },
+            { label: "Name", value: database.name },
+            { label: "Created", value: formatDateTime(database.created_at, tz) },
           ]}
         />
       </DetailPageWrapper>
 
-      <ResourceListPage
-        title=""
-        cardTitle="Collections"
-        searchPlaceholder="当前页内搜索 Collection..."
-        isLoading={collLoading}
-        items={collections}
-        columns={collColumns}
-        getSearchText={getCollSearchText}
-        serverPaging={{
-          page: collPaging.page,
-          pageSize: collPaging.pageSize,
-          hasPrev: collPaging.hasPrev,
-          hasNext: !!collPage?.nextPageToken,
-          onPrev: collPaging.goPrev,
-          onNext: () => collPaging.goNext(collPage?.nextPageToken),
-          onPageSizeChange: collPaging.setPageSize,
-        }}
-        isRowSelectable={(c) => !c.is_system}
-        detailPath={(c) => `/console/databases/${dbId}/collections/${c.id}`}
-        toolbarActions={
-          platformAdmin ? (
-            <Button asChild>
-              <Link to={`/console/databases/${dbId}/collections/new`}>
-                <Plus className="h-4 w-4 mr-2" />
-                新建 Collection
-              </Link>
-            </Button>
-          ) : undefined
-        }
-        selectionActions={
-          platformAdmin
-            ? (selected, clear) => (
+      <KitListPage
+        list={shownCollList}
+        toolbar={
+          <div className="space-y-4 border-b px-4 py-4">
+            <CardTitle className="text-base">Collections</CardTitle>
+            <div className="flex flex-wrap items-center gap-2">
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Search by name or ID on this page…"
+                className="h-8 w-56"
+              />
+              {selectedCollections.length > 0 && platformAdmin ? (
                 <BulkDeleteButton
-                  count={selected.filter((c) => !c.is_system).length}
+                  count={selectedCollections.filter((c) => !c.is_system).length}
                   loading={bulkDeleting}
-                  onConfirm={() => handleBulkDeleteColl(selected, clear)}
+                  onConfirm={() => void handleBulkDeleteColl()}
                 />
-              )
-            : undefined
+              ) : null}
+              {platformAdmin ? (
+                <Button asChild className="ml-auto">
+                  <Link to="/console/databases/$dbId/collections/new" params={{ dbId: dbId! }}>
+                    <Plus className="h-4 w-4 mr-2" />
+                    New Collection
+                  </Link>
+                </Button>
+              ) : null}
+            </div>
+          </div>
         }
-        rowActions={
-          platformAdmin
-            ? (c) =>
-                c.is_system ? null : (
-                  <RowDeleteButton
-                    onConfirm={() => removeColl.mutate(c.id)}
-                    loading={removeColl.isPending}
-                  />
-                )
-            : undefined
+        pagination={
+          <div className="px-4 pb-4">
+            <KeysetPagination list={collList} pageSizeOptions={PAGE_SIZE_OPTIONS} />
+          </div>
         }
-        emptyTitle="暂无 Collection"
-        emptyDescription="在此 Database 中创建 Collection"
+        emptyTitle={search !== "" ? "No matching collections" : "No collections yet"}
+        emptyDescription={
+          search !== ""
+            ? "Adjust your search, or clear it to restore all rows on this page"
+            : "Create a collection in this database"
+        }
         emptyAction={
           platformAdmin ? (
-            <Button asChild>
-              <Link to={`/console/databases/${dbId}/collections/new`}>新建 Collection</Link>
+            <Button asChild size="sm">
+              <Link to="/console/databases/$dbId/collections/new" params={{ dbId: dbId! }}>New Collection</Link>
             </Button>
           ) : undefined
         }
-      />
+      >
+        <div className="px-6 pb-2 pt-2">
+          <DataTable
+            list={shownCollList}
+            columns={collColumns}
+            getRowId={(c) => c.id}
+            onRowClick={(c) => navigate({ to: `/console/databases/${dbId}/collections/${c.id}` })}
+            selection={
+              platformAdmin
+                ? {
+                    selectedIds,
+                    onToggle: toggleRow,
+                    onToggleAll: toggleAll,
+                    isRowSelectable: (c: Collection) => !c.is_system,
+                  }
+                : undefined
+            }
+          />
+        </div>
+      </KitListPage>
     </div>
   );
 }
-

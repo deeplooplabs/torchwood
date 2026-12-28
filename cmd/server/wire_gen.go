@@ -7,8 +7,8 @@
 package main
 
 import (
-	"github.com/lynx-go/lynx"
-	"github.com/lynx-go/lynx/boot"
+	"github.com/lynxland/lynx"
+	"github.com/lynxland/lynx/boot"
 	"github.com/torchwoodcloud/torchwood/cmd/server/internal/runtime"
 	"github.com/torchwoodcloud/torchwood/internal/api/clientgrpc"
 	"github.com/torchwoodcloud/torchwood/internal/api/consolegrpc"
@@ -27,6 +27,7 @@ import (
 	"github.com/torchwoodcloud/torchwood/internal/app/server"
 	storage2 "github.com/torchwoodcloud/torchwood/internal/app/storage"
 	"github.com/torchwoodcloud/torchwood/internal/app/subscriptions"
+	webhooks2 "github.com/torchwoodcloud/torchwood/internal/app/webhooks"
 	"github.com/torchwoodcloud/torchwood/internal/infra"
 	"github.com/torchwoodcloud/torchwood/internal/infra/auth"
 	"github.com/torchwoodcloud/torchwood/internal/infra/auth/principalcache"
@@ -43,6 +44,7 @@ import (
 	"github.com/torchwoodcloud/torchwood/internal/infra/queue"
 	"github.com/torchwoodcloud/torchwood/internal/infra/realtime"
 	"github.com/torchwoodcloud/torchwood/internal/infra/storage"
+	"github.com/torchwoodcloud/torchwood/internal/infra/webhooks"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/bootkit"
 )
 
@@ -147,17 +149,15 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 	paymentsService := clientgrpc.NewPaymentsService(paymentsPayments)
 	assetsService := clientgrpc.NewAssetsService(assetsAssets)
 	subscriptionsService := clientgrpc.NewSubscriptionsService(subscriptionsSubscriptions)
-	dispatcherExecutor := functions.NewDispatcherExecutor(appConfig)
+	httpInvoker := functions.NewInvoker(appConfig)
+	httpClient := webhooks.NewGuardedDeliveryClient()
+	httpNotifier := webhooks.NewNotifier(httpClient)
 	functionRepo := bunrepo.NewFunctionRepository(database)
 	sharedQueue := queue.NewRedisQueue(redisClient)
 	redisCounter := billing.NewRedisCounter(redisClient)
-	redisRebuildDedup := functions.NewRedisRebuildDedup(redisClient)
-	semaphores := functions2.ProvideSemaphores(redisClient, appConfig, redisRebuildDedup)
 	triggerRepo := bunrepo.NewFunctionTriggerRepository(database)
 	clientQuotaLimiter := functions.NewClientQuotaLimiter(redisClient)
-	packerClient := functions.NewPackerClient(appConfig)
-	zipStore := functions.NewBucketZipStore(appConfig, objectStore)
-	functionsFunctions := functions2.NewFunctionsWithSourcePacker(appConfig, dispatcherExecutor, functionRepo, sharedQueue, redisCounter, repository, semaphores, redisExecutionTokenService, triggerRepo, clientQuotaLimiter, packerClient, zipStore)
+	functionsFunctions := functions2.NewFunctions(appConfig, httpInvoker, httpNotifier, functionRepo, sharedQueue, redisCounter, repository, redisExecutionTokenService, triggerRepo, clientQuotaLimiter)
 	functionsService := clientgrpc.NewFunctionsService(functionsFunctions)
 	boardRepo := bunrepo.NewLeaderboardBoardRepository(database)
 	entryRepo := bunrepo.NewLeaderboardEntryRepository(database)
@@ -190,12 +190,12 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 	usersService := servergrpc.NewUsersService(users)
 	serverAuth := server.NewAuth(validator, apiKeyRepository, userRepository, membershipRepository)
 	authService := servergrpc.NewAuthService(serverAuth)
-	v3, err := runtime.ProvideMethodPolicies()
+	set, err := runtime.ProvideMethodPolicies()
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	scopeVocabulary := runtime.ProvideScopeVocabulary(v3)
+	scopeVocabulary := runtime.ProvideScopeVocabulary(set)
 	apiKeys := server.NewAPIKeys(apiKeyRepository, scopeVocabulary)
 	apiKeysService := servergrpc.NewAPIKeysService(apiKeys)
 	oAuthProviders := server.NewOAuthProviders(oAuthProviderRepository)
@@ -204,6 +204,10 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 	serverDatabases := server.NewDatabases(repository, documentDB, idempotencyStore)
 	servergrpcDatabasesService := servergrpc.NewDatabasesService(serverDatabases)
 	servergrpcFunctionsService := servergrpc.NewFunctionsService(functionsFunctions)
+	webhookRepo := bunrepo.NewWebhookRepository(database)
+	deliveryRepo := bunrepo.NewWebhookDeliveryRepository(database)
+	webhooksService := webhooks2.NewService(webhookRepo, deliveryRepo, httpNotifier, repository, appConfig)
+	servergrpcWebhooksService := servergrpc.NewWebhooksService(webhooksService)
 	servergrpcPaymentsService := servergrpc.NewPaymentsService(paymentsPayments)
 	servergrpcAssetsService := servergrpc.NewAssetsService(assetsAssets)
 	servergrpcSubscriptionsService := servergrpc.NewSubscriptionsService(subscriptionsSubscriptions)
@@ -232,22 +236,17 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 	runtimeVarRepository := bunrepo.NewRuntimeVarRepository(database)
 	serverRuntimeVars := server.NewRuntimeVars(runtimeVarRepository, database)
 	servergrpcRuntimeVarsService := servergrpc.NewRuntimeVarsService(serverRuntimeVars)
-	grpcServer, err := runtime.NewGRPCServer(app, appConfig, validator, auditRepository, redisRateLimiter, checkers, accountService, databasesService, groupsService, paymentsService, assetsService, subscriptionsService, functionsService, leaderboardsService, analyticsService, runtimeVarsService, healthService, projectsService, storageService, usersService, authService, apiKeysService, oAuthProvidersService, servergrpcGroupsService, servergrpcDatabasesService, servergrpcFunctionsService, servergrpcPaymentsService, servergrpcAssetsService, servergrpcSubscriptionsService, billingService, redisCounter, consolegrpcAuthService, adminsService, outboxService, auditLogsService, servergrpcLeaderboardsService, consolegrpcLeaderboardsService, servergrpcAnalyticsService, runbookService, servergrpcRuntimeVarsService, v3)
+	grpcapiService, err := runtime.NewGRPCServer(app, appConfig, validator, auditRepository, redisRateLimiter, checkers, accountService, databasesService, groupsService, paymentsService, assetsService, subscriptionsService, functionsService, leaderboardsService, analyticsService, runtimeVarsService, healthService, projectsService, storageService, usersService, authService, apiKeysService, oAuthProvidersService, servergrpcGroupsService, servergrpcDatabasesService, servergrpcFunctionsService, servergrpcWebhooksService, servergrpcPaymentsService, servergrpcAssetsService, servergrpcSubscriptionsService, billingService, redisCounter, consolegrpcAuthService, adminsService, outboxService, auditLogsService, servergrpcLeaderboardsService, consolegrpcLeaderboardsService, servergrpcAnalyticsService, runbookService, servergrpcRuntimeVarsService, set)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	fileHandler, err := serverhttp.NewFileHandler(appConfig, validator, storageStorage, auditRepository, logger, v3)
+	fileHandler, err := serverhttp.NewFileHandler(appConfig, validator, storageStorage, auditRepository, logger, set)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
 	oAuthHandler, err := serverhttp.NewOAuthHandler(account, appConfig, auditRepository, redisRateLimiter)
-	if err != nil {
-		cleanup()
-		return nil, nil, err
-	}
-	functionsHandler, err := serverhttp.NewFunctionsHandler(appConfig, validator, functionsFunctions, auditRepository, logger, v3)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
@@ -270,22 +269,22 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 		cleanup()
 		return nil, nil, err
 	}
-	grpcGatewayServer, err := runtime.NewGRPCGatewayServer(app, appConfig, checkers, fileHandler, oAuthHandler, functionsHandler, paymentsHandler, functionTriggersHandler, handler, v3)
+	grpcGatewayServer, err := runtime.NewGRPCGatewayServer(app, appConfig, checkers, fileHandler, oAuthHandler, paymentsHandler, functionTriggersHandler, handler, set)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
 	subscriber := realtime.NewRealtimeSubscriber(redisClient, database, hub, logger)
-	realtimeSubscriberService := NewRealtimeSubscriberService(subscriber, logger)
+	runnerService := newRealtimeSubscriber(subscriber, logger)
 	metricsServer, err := runtime.NewMetricsServer(appConfig)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	debugService := runtime.NewDebugServer(appConfig, buildInfo)
-	v4 := NewComponents(grpcServer, grpcGatewayServer, realtimeSubscriberService, metricsServer, debugService)
-	v5 := bootkit.NewComponentBuilders()
-	bootstrap := boot.New(preStartHooks, drainHooks, preStopHooks, postStopHooks, v4, v5)
+	debugService := runtime.NewDebugServer(appConfig)
+	v3 := NewComponents(grpcapiService, grpcGatewayServer, runnerService, metricsServer, debugService)
+	v4 := bootkit.NewComponentBuilders()
+	bootstrap := boot.New(preStartHooks, drainHooks, preStopHooks, postStopHooks, v3, v4)
 	return bootstrap, func() {
 		cleanup()
 	}, nil

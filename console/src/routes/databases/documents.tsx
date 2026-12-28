@@ -5,45 +5,37 @@ import {
   useEffect,
   useMemo,
 } from "react";
-import {
-  Link,
-  useNavigate,
-  useParams,
-  useOutletContext,
-} from "react-router-dom";
-import {
-  useQuery,
-  useMutation,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { useOutletContext } from "@/router/outlet-context";
+import { useQueryClient } from "@tanstack/react-query";
+import { useCollection, useCommand, useRecord, recordQueryOptions } from "@lynxland/uikit-core";
+import { scoped } from "@lynxland/uikit-core/kernel";
 import { toast } from "sonner";
 import {
+  ArrowLeft,
   Pencil,
   Plus,
   Settings2,
 } from "lucide-react";
+import type { LegacyColumnDef } from "@tanstack/react-table/legacy";
 import { type CollectionOutletContext } from "@/routes/databases/CollectionLayout";
 import {
-  getCollection,
-  listDocuments,
-  getDocument,
-  createDocument,
-  updateDocument,
-  deleteDocument,
   bulkUpdateDocuments,
   bulkDeleteDocuments,
   type Attribute,
   type Document,
 } from "@/api/databases";
 import {
+  collectionsResource,
+} from "@/kit/databases";
+import {
   useAdminRole,
   canWrite,
 } from "@/hooks/useAdminRole";
-import { useServerPaging } from "@/hooks/useServerPaging";
+import { useAuth } from "@/hooks/useAuth";
 import { useUserTimezone } from "@/hooks/useTimezone";
 import { formatDateTime } from "@/lib/datetime";
 import { cn } from "@/lib/utils";
-import { ResourceListPage } from "@/components/list/ResourceListPage";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
@@ -60,9 +52,7 @@ import {
   Card,
   CardContent,
 } from "@/components/ui/card";
-import type { ColumnDef } from "@/components/list/DataTable";
 import {
-  FormPageWrapper,
   FormField,
   DetailPageWrapper,
   DetailGrid,
@@ -73,23 +63,27 @@ import {
   DeleteButton,
 } from "@/components/resource/shared";
 import { PermissionEditor } from "@/components/resource/PermissionEditor";
+import { Form as CommandForm } from "@/components/kit/command/form";
+import { DataTable } from "@/components/kit/query/data-table";
+import { KeysetPagination } from "@/components/kit/query/keyset-pagination";
+import { PAGE_SIZE_OPTIONS } from "@/api/pagination";
+import { ListPage as KitListPage } from "@/components/kit/query/list-page";
+import {
+  createDocumentCommand,
+  documentsResource,
+  documentsSearch,
+  invalidateDocumentsAfterBulkWrite,
+  removeDocumentCommand,
+  updateDocumentCommand,
+} from "@/kit/documents";
+import { describeApiError } from "@/kit/errors";
 
 import { documentToValues, MAX_BULK_OPERATIONS } from "./collectionMeta";
 
-// 模块级 columns 无法用 hook，工厂化注入管理员时区偏好。
-const documentColumns = (tz: string): ColumnDef<Document>[] => [
-  {
-    key: "id",
-    header: "ID",
-    className: "font-mono text-xs max-w-[160px] truncate",
-    cell: (d) => d.id,
-  },
-  {
-    key: "updated",
-    header: "更新时间",
-    cell: (d) => formatDateTime(d.updated_at, tz),
-  },
-];
+// 列表 fleet 化（§12.9-2）：DocumentListSection 换轨 useCollection（嵌套
+// from = 完整路径，dbId/collId 进 scope；游标/页大小进 URL，分页栈 = 浏览器
+// 历史）；页内当前页搜索保持本地态（旧页语义）；只读态不给 selection/操作
+// 列；批量更新对话框与行删命令（§12.5-8）原样保留。
 
 function DocumentListSection({
   dbId,
@@ -103,57 +97,115 @@ function DocumentListSection({
   readonly?: boolean;
 }) {
   const queryClient = useQueryClient();
+  const { projectId } = useAuth();
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [bulkUpdating, setBulkUpdating] = useState(false);
   const [bulkUpdateOpen, setBulkUpdateOpen] = useState(false);
   const [bulkUpdateIds, setBulkUpdateIds] = useState<string[]>([]);
-  const clearRef = useRef<(() => void) | null>(null);
+  const [search, setSearch] = useState("");
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const tz = useUserTimezone();
-  const paging = useServerPaging();
-  const { data, isLoading } = useQuery({
-    queryKey: ["documents", dbId, collId, paging.pageSize, paging.pageToken],
-    queryFn: () =>
-      listDocuments(dbId, collId, { pageSize: paging.pageSize, pageToken: paging.pageToken }),
-    placeholderData: (prev) => prev,
-  });
-  const documents = data?.rows ?? [];
+  const navigate = useNavigate();
 
-  const remove = useMutation({
-    mutationFn: (doc: Document) => {
-      if (!doc.version || doc.version <= 0) {
-        throw new Error("文档缺少 OCC 版本信息，请刷新列表后重试");
+  // 嵌套 from = 完整路径；scope 显式全量（嵌套是替换语义；projectId 未就绪
+  // 由资源声明的 scope 键自动停用）。
+  const list = useCollection(documentsResource, {
+    from: "/console/databases/$dbId/collections/$collId/documents",
+    search: documentsSearch,
+    scope: { projectId: projectId ?? undefined, dbId, collId },
+  });
+
+  // 命令/失效共用的嵌套 scope（与列表绑定同形——kit selector 的 scope 相交
+  // 按全量对象匹配）。
+  const commandScope = { projectId: projectId ?? undefined, dbId, collId };
+
+  // 行删除命令化（§12.5-8）：无表单容器——结果分支以 toast 呈现；失效 =
+  // descriptor 声明（kit documents 键自动刷新列表，§12.10-②——手动桥、
+  // list.refetch 与存量前缀桥均已退役）。
+  const remove = useCommand(removeDocumentCommand(dbId, collId), {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Document deleted");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
       }
-      return deleteDocument(dbId, collId, doc.id, doc.version);
     },
-    onSuccess: () => {
-      toast.success("Document 已删除");
-      queryClient.invalidateQueries({ queryKey: ["documents", dbId, collId] });
-    },
-    onError: (err) => toast.error(err instanceof Error ? err.message : "删除失败"),
   });
 
-  const columns: ColumnDef<Document>[] = [
-    ...documentColumns(tz),
+  const columns: LegacyColumnDef<Document, unknown>[] = [
+    {
+      id: "id",
+      header: "ID",
+      cell: ({ row }) => (
+        <span className="inline-block max-w-[160px] truncate font-mono text-xs">
+          {row.original.id}
+        </span>
+      ),
+    },
+    {
+      id: "updated",
+      header: "Updated",
+      cell: ({ row }) => formatDateTime(row.original.updated_at, tz),
+    },
     ...attributes.slice(0, 4).map((attr) => ({
-      key: attr.key,
+      id: attr.key,
       header: attr.key,
-      cell: (d: Document) => {
-        const val = d.data?.[attr.key];
+      cell: ({ row }: { row: { original: Document } }) => {
+        const val = row.original.data?.[attr.key];
         if (val == null) return "—";
         const text = typeof val === "object" ? JSON.stringify(val) : String(val);
         return text.length > 48 ? `${text.slice(0, 48)}…` : text;
       },
     })),
+    ...(!readonly
+      ? [
+          {
+            id: "actions",
+            header: "Actions",
+            cell: ({ row }: { row: { original: Document } }) => (
+              <RowDeleteButton
+                onConfirm={() =>
+                  remove.mutate({ docId: row.original.id, version: row.original.version })
+                }
+                loading={remove.pending}
+              />
+            ),
+          } satisfies LegacyColumnDef<Document, unknown>,
+        ]
+      : []),
   ];
 
   const getSearchText = useCallback(
-    (d: Document) => `${d.id} ${JSON.stringify(d.data ?? {})}`,
+    (d: Document) => `${d.id} ${JSON.stringify(d.data ?? {})}`.toLowerCase(),
     []
   );
+  const shown =
+    search === ""
+      ? list.rows
+      : list.rows.filter((d) => getSearchText(d).includes(search.toLowerCase()));
+  // 搜索过滤的句柄视图（页面投影——四态/分页以服务端句柄为准，表体吃过滤行）
+  const shownList = useMemo(() => ({ ...list, rows: shown }), [list, shown]);
 
-  const handleBulkDelete = async (selected: Document[], clear: () => void) => {
+  const toggleRow = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAll = (visibleIds: string[]) =>
+    setSelectedIds((prev) =>
+      new Set(visibleIds.length > 0 && visibleIds.every((id) => prev.has(id)) ? [] : visibleIds)
+    );
+  const selectedDocuments = list.rows.filter((d) => selectedIds.has(d.id));
+  const clearSelection = () => setSelectedIds(new Set());
+
+  const handleBulkDelete = async (selected: Document[]) => {
     if (selected.length > MAX_BULK_OPERATIONS) {
-      toast.error(`单次批量操作最多 ${MAX_BULK_OPERATIONS} 个 Document`);
+      toast.error(`At most ${MAX_BULK_OPERATIONS} documents per bulk operation`);
       return;
     }
     setBulkDeleting(true);
@@ -163,21 +215,18 @@ function DocumentListSection({
         collId,
         selected.map((d) => d.id)
       );
-      toast.success(`已删除 ${affected} 个 Document`);
-      queryClient.invalidateQueries({ queryKey: ["documents", dbId, collId] });
-      clear();
+      toast.success(`Deleted ${affected} documents`);
+      // 直调批量路径无命令容器：复用文档命令的失效声明（§12.10-②）。
+      invalidateDocumentsAfterBulkWrite(queryClient, commandScope);
+      clearSelection();
     } finally {
       setBulkDeleting(false);
     }
   };
 
-  const handleBulkUpdate = async (
-    ids: string[],
-    data: Record<string, unknown>,
-    clear: () => void
-  ) => {
+  const handleBulkUpdate = async (ids: string[], data: Record<string, unknown>) => {
     if (ids.length > MAX_BULK_OPERATIONS) {
-      toast.error(`单次批量操作最多 ${MAX_BULK_OPERATIONS} 个 Document`);
+      toast.error(`At most ${MAX_BULK_OPERATIONS} documents per bulk operation`);
       return;
     }
     setBulkUpdating(true);
@@ -186,98 +235,104 @@ function DocumentListSection({
         document_ids: ids,
         data,
       });
-      toast.success(`已更新 ${affected} 个 Document`);
-      queryClient.invalidateQueries({ queryKey: ["documents", dbId, collId] });
-      clear();
+      toast.success(`Updated ${affected} documents`);
+      // 直调批量路径无命令容器：复用文档命令的失效声明（§12.10-②）。
+      invalidateDocumentsAfterBulkWrite(queryClient, commandScope);
+      clearSelection();
       setBulkUpdateOpen(false);
     } finally {
       setBulkUpdating(false);
     }
   };
 
+  const documentsNewPath = `/console/databases/${dbId}/collections/${collId}/documents/new`;
+
   return (
     <>
-      <ResourceListPage
-        cardTitle="文档"
-        searchPlaceholder="当前页内搜索 Document ID 或字段内容..."
-        isLoading={isLoading}
-        items={documents}
-        columns={columns}
-        getSearchText={getSearchText}
-        serverPaging={{
-          page: paging.page,
-          pageSize: paging.pageSize,
-          hasPrev: paging.hasPrev,
-          hasNext: !!data?.nextPageToken,
-          onPrev: paging.goPrev,
-          onNext: () => paging.goNext(data?.nextPageToken),
-          onPageSizeChange: paging.setPageSize,
-        }}
-        toolbarActions={
-        readonly ? undefined : (
-          <Button asChild size="sm">
-            <Link to={`/console/databases/${dbId}/collections/${collId}/documents/new`}>
-              <Plus className="mr-2 h-4 w-4" />
-              新建 Document
-            </Link>
-          </Button>
-        )
-      }
-      selectionActions={
-        readonly
-          ? undefined
-          : (selected, clear) => (
-              <div className="flex items-center gap-2">
+      <KitListPage
+        list={shownList}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2 px-4 pb-2 pt-2">
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by document ID or field content on this page…"
+              className="h-8 w-56"
+            />
+            {!readonly && selectedDocuments.length > 0 ? (
+              <>
                 <Button
                   size="sm"
                   variant="outline"
                   onClick={() => {
-                    clearRef.current = clear;
-                    setBulkUpdateIds(selected.map((d) => d.id));
+                    setBulkUpdateIds(selectedDocuments.map((d) => d.id));
                     setBulkUpdateOpen(true);
                   }}
                 >
                   <Settings2 className="mr-2 h-4 w-4" />
-                  批量更新 ({selected.length})
+                  Bulk update ({selectedDocuments.length})
                 </Button>
                 <BulkDeleteButton
-                  count={selected.length}
+                  count={selectedDocuments.length}
                   loading={bulkDeleting}
-                  onConfirm={() => handleBulkDelete(selected, clear)}
+                  onConfirm={() => void handleBulkDelete(selectedDocuments)}
                 />
-              </div>
-            )
-      }
-      detailPath={(d) =>
-        `/console/databases/${dbId}/collections/${collId}/documents/${d.id}`
-      }
-      rowActions={(d) =>
-        readonly ? null : (
-          <RowDeleteButton
-            onConfirm={() => remove.mutate(d)}
-            loading={remove.isPending}
+              </>
+            ) : null}
+            {!readonly ? (
+              <Button asChild size="sm" className="ml-auto">
+                <Link to={documentsNewPath}>
+                  <Plus className="mr-2 h-4 w-4" />
+                  New Document
+                </Link>
+              </Button>
+            ) : null}
+          </div>
+        }
+        pagination={
+          <div className="px-4 pb-4">
+            <KeysetPagination list={list} pageSizeOptions={PAGE_SIZE_OPTIONS} />
+          </div>
+        }
+        emptyTitle={search !== "" ? "No matching documents" : "No documents yet"}
+        emptyDescription={
+          search !== ""
+            ? "Adjust your search, or clear it to restore all rows on this page"
+            : readonly
+              ? undefined
+              : "Create the first document in this collection"
+        }
+        emptyAction={
+          readonly ? undefined : (
+            <Button asChild size="sm">
+              <Link to={documentsNewPath}>New Document</Link>
+            </Button>
+          )
+        }
+      >
+        <div className="px-6 pb-2 pt-2">
+          <DataTable
+            list={shownList}
+            columns={columns}
+            getRowId={(d) => d.id}
+            onRowClick={(d) =>
+              navigate({ to: `/console/databases/${dbId}/collections/${collId}/documents/${d.id}` })
+            }
+            selection={
+              readonly
+                ? undefined
+                : { selectedIds, onToggle: toggleRow, onToggleAll: toggleAll }
+            }
           />
-        )
-      }
-      emptyTitle="暂无 Document"
-      emptyDescription={readonly ? undefined : "在此 Collection 中创建第一条文档记录"}
-      emptyAction={
-        readonly ? undefined : (
-          <Button asChild size="sm">
-            <Link to={`/console/databases/${dbId}/collections/${collId}/documents/new`}>
-              新建 Document
-            </Link>
-          </Button>
-        )
-      }
-    />
-    <BulkUpdateDialog
-      open={bulkUpdateOpen}
-      onOpenChange={setBulkUpdateOpen}
-      loading={bulkUpdating}
-      count={bulkUpdateIds.length}
-      onSubmit={(data) => handleBulkUpdate(bulkUpdateIds, data, clearRef.current ?? (() => {}))}
-    />
+        </div>
+      </KitListPage>
+      <BulkUpdateDialog
+        open={bulkUpdateOpen}
+        onOpenChange={setBulkUpdateOpen}
+        loading={bulkUpdating}
+        count={bulkUpdateIds.length}
+        onSubmit={(data) => void handleBulkUpdate(bulkUpdateIds, data)}
+      />
     </>
   );
 }
@@ -305,9 +360,10 @@ function BulkUpdateDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-w-lg">
         <DialogHeader>
-          <DialogTitle>批量更新 Document</DialogTitle>
+          <DialogTitle>Bulk update documents</DialogTitle>
           <DialogDescription>
-            将 JSON 中的字段合并写入选中的 {count} 个 Document（单次最多 {MAX_BULK_OPERATIONS} 个）；留空的字段不会改动。
+            Merge the fields from the JSON into the {count} selected documents (up to{" "}
+            {MAX_BULK_OPERATIONS} per operation); fields left empty are not changed.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -317,15 +373,15 @@ function BulkUpdateDialog({
             try {
               data = JSON.parse(json);
             } catch {
-              toast.error("JSON 格式无效");
+              toast.error("Invalid JSON");
               return;
             }
             if (data === null || typeof data !== "object" || Array.isArray(data)) {
-              toast.error("必须是 JSON 对象，如 {\"status\":\"published\"}");
+              toast.error("Must be a JSON object, e.g. {\"status\":\"published\"}");
               return;
             }
             if (Object.keys(data).length === 0) {
-              toast.error("至少填写一个字段");
+              toast.error("At least one field is required");
               return;
             }
             onSubmit(data as Record<string, unknown>);
@@ -333,7 +389,7 @@ function BulkUpdateDialog({
           className="space-y-4"
         >
           <div className="space-y-2">
-            <Label htmlFor="bulk-json">字段 (JSON)</Label>
+            <Label htmlFor="bulk-json">Fields (JSON)</Label>
             <JsonEditor
               id="bulk-json"
               value={json}
@@ -344,10 +400,10 @@ function BulkUpdateDialog({
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => onOpenChange(false)}>
-              取消
+              Cancel
             </Button>
             <Button type="submit" disabled={loading}>
-              {loading ? "更新中..." : "更新"}
+              {loading ? "Updating…" : "Update"}
             </Button>
           </DialogFooter>
         </form>
@@ -359,11 +415,14 @@ function BulkUpdateDialog({
 export function DocumentsListPage() {
   const { dbId, collId } = useOutletContext<CollectionOutletContext>();
   const { role } = useAdminRole();
+  const { projectId } = useAuth();
 
-  const { data: collection, isLoading } = useQuery({
-    queryKey: ["collections", dbId, collId],
-    queryFn: () => getCollection(dbId, collId),
+  const collectionRecord = useRecord(collectionsResource, {
+    id: collId,
+    scope: { projectId: projectId ?? undefined, dbId },
   });
+  const collection = collectionRecord.data;
+  const isLoading = collectionRecord.status === "loading";
 
   if (isLoading) return <DetailSkeleton />;
   if (!collection) return <NotFound backTo={`/console/databases/${dbId}`} />;
@@ -378,30 +437,23 @@ export function DocumentsListPage() {
   );
 }
 
-function parseFieldValue(type: string, raw: string): unknown {
-  if (raw === "") return null;
-  switch (type) {
-    case "integer":
-      return Number.parseInt(raw, 10);
-    case "float":
-      return Number.parseFloat(raw);
-    case "boolean":
-      return raw === "true";
-    case "json":
-      return JSON.parse(raw);
-    default:
-      return raw;
-  }
+// 字段级校验文案（rejected.fieldErrors——客户端收敛是 fieldErrors 的唯一
+// 真实来源，§12.5-5）；errors 键与 attr.key 对齐（增量区为 "keyΔ"）。
+function FieldError({ message }: { message?: string }) {
+  if (!message) return null;
+  return <p className="text-xs text-destructive">{message}</p>;
 }
 
 function DocumentFormFields({
   attributes,
   values,
   onChange,
+  errors,
 }: {
   attributes: Attribute[];
   values: Record<string, string>;
   onChange: (key: string, value: string) => void;
+  errors?: Record<string, string>;
 }) {
   if (attributes.length === 0) {
     return (
@@ -412,6 +464,7 @@ function DocumentFormFields({
           value={values.__json ?? "{}"}
           onChange={(v) => onChange("__json", v)}
         />
+        <FieldError message={errors?.__json} />
       </div>
     );
   }
@@ -430,6 +483,7 @@ function DocumentFormFields({
               onChange={(v) => onChange(attr.key, v)}
               required={attr.required}
             />
+            <FieldError message={errors?.[attr.key]} />
           </div>
         ) : (
           <div key={attr.key} className="max-w-lg">
@@ -441,6 +495,7 @@ function DocumentFormFields({
               required={attr.required}
               type={attr.type === "integer" || attr.type === "float" ? "number" : "text"}
             />
+            <FieldError message={errors?.[attr.key]} />
           </div>
         )
       )}
@@ -512,50 +567,40 @@ function DocumentReadonlyFields({
   );
 }
 
-function buildDocumentData(
-  attributes: Attribute[],
-  values: Record<string, string>
-): Record<string, unknown> {
-  if (attributes.length === 0) {
-    return JSON.parse(values.__json || "{}") as Record<string, unknown>;
-  }
-  const data: Record<string, unknown> = {};
-  for (const attr of attributes) {
-    if (values[attr.key] === undefined || values[attr.key] === "") {
-      if (attr.required) {
-        throw new Error(`${attr.key} is required`);
-      }
-      continue;
-    }
-    data[attr.key] = parseFieldValue(attr.type, values[attr.key]);
-  }
-  return data;
-}
-
 export function DocumentNewPage() {
-  const { dbId, collId } = useParams();
+  const { dbId, collId } = useParams({ strict: false });
   const navigate = useNavigate();
+  const { projectId } = useAuth();
   const { role } = useAdminRole();
   const [values, setValues] = useState<Record<string, string>>({ __json: "{}" });
   const [permissions, setPermissions] = useState<string[]>([]);
 
-  const { data: collection, isLoading } = useQuery({
-    queryKey: ["collections", dbId, collId],
-    queryFn: () => getCollection(dbId!, collId!),
-    enabled: !!dbId && !!collId,
+  // 父集合详情读换轨 useRecord（子视图 kit 化批）：id 未就绪即停用（与旧
+  // enabled 同义）；collection 就绪后 attributes 供 create 命令工厂闭包。
+  const collectionRecord = useRecord(collectionsResource, {
+    id: collId ?? undefined,
+    scope: { projectId: projectId ?? undefined, dbId: dbId ?? undefined },
   });
+  const collection = collectionRecord.data;
+  const isLoading = collectionRecord.status === "loading";
 
-  const create = useMutation({
-    mutationFn: () =>
-      createDocument(dbId!, collId!, {
-        data: buildDocumentData(collection!.attributes, values),
-        permissions: permissions.length > 0 ? permissions : undefined,
-      }),
-    onSuccess: (doc) => {
-      toast.success("Document 已创建");
-      navigate(`/console/databases/${dbId}/collections/${collId}/documents/${doc.id}`);
+  // 创建命令化（§12.5）：表单值展示形在 descriptor.run 内收敛；rejected 的
+  // fieldErrors 回流字段级红字；conflict（重复 ID）/其余 rejected 走结果盒。
+  // 失效 = descriptor 声明（kit 键 + 存量前缀，§12.10-②——scope 传全量嵌套
+  // 对象与列表绑定同形相交）。
+  const create = useCommand(createDocumentCommand(dbId!, collId!, collection?.attributes ?? []), {
+    scope: { projectId: projectId ?? undefined, dbId: dbId!, collId: collId! },
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Document created");
+        navigate({ to: `/console/databases/${dbId}/collections/${collId}/documents/${result.payload.id}` });
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
+  const fieldErrors =
+    create.result?.status === "rejected" ? create.result.fieldErrors : undefined;
 
   if (isLoading) return <DetailSkeleton />;
   if (!collection) {
@@ -563,39 +608,64 @@ export function DocumentNewPage() {
   }
 
   const documentsPath = `/console/databases/${dbId}/collections/${collId}/documents`;
+  const submit = () => {
+    create.mutate({ values, permissions });
+  };
 
   return (
-    <FormPageWrapper
-      title="新建 Document"
-      description={`Collection: ${collection.name}`}
-      backTo={documentsPath}
-      backLabel="返回文档列表"
-      loading={create.isPending}
-      submitLabel="创建"
-      submitDisabled={!canWrite(role)}
-      formClassName="space-y-4 max-w-3xl"
-      onSubmit={(e) => {
-        e.preventDefault();
-        create.mutate();
-      }}
-    >
-      <DocumentFormFields
-        attributes={collection.attributes}
-        values={values}
-        onChange={(key, value) => setValues((prev) => ({ ...prev, [key]: value }))}
-      />
-      <div className="pt-2 border-t">
-        <PermissionEditor permissions={permissions} onChange={setPermissions} />
+    <div className="mx-auto max-w-4xl space-y-6 p-6">
+      <div className="flex items-start gap-4">
+        <Button variant="ghost" size="icon" asChild aria-label="Back">
+          <Link to={documentsPath}>
+            <ArrowLeft className="h-4 w-4" />
+          </Link>
+        </Button>
+        <div>
+          <h1 className="text-lg font-semibold">New Document</h1>
+          <p className="text-sm text-muted-foreground">Collection: {collection.name}</p>
+        </div>
       </div>
-    </FormPageWrapper>
+      {/* CommandForm 内芯持有提交（FormPageWrapper 的 onSubmit 外壳与之互斥，
+          §12.3 方言③——api-keys 新建页同款结构）；无写权限不给可提交面 */}
+      <div className="max-w-3xl space-y-4">
+        {canWrite(role) ? (
+          <CommandForm
+            form={{ handleSubmit: submit }}
+            submitting={create.pending}
+            result={create.result}
+            submitLabel="Create"
+            submittingLabel="Creating…"
+            cancelLabel="Cancel"
+            onCancel={() =>
+                    void navigate({
+                      to: "/console/databases/$dbId/collections/$collId/documents",
+                      params: { dbId: dbId!, collId: collId! },
+                    })}
+          >
+            <DocumentFormFields
+              attributes={collection.attributes}
+              values={values}
+              onChange={(key, value) => setValues((prev) => ({ ...prev, [key]: value }))}
+              errors={fieldErrors}
+            />
+            <div className="pt-2 border-t">
+              <PermissionEditor permissions={permissions} onChange={setPermissions} />
+            </div>
+          </CommandForm>
+        ) : (
+          <p className="text-sm text-muted-foreground">Your role does not have write access to this collection.</p>
+        )}
+      </div>
+    </div>
   );
 }
 
 export function DocumentDetailPage() {
-  const { dbId, collId, docId } = useParams();
+  const { dbId, collId, docId } = useParams({ strict: false });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const { role } = useAdminRole();
+  const { projectId } = useAuth();
   const tz = useUserTimezone();
   const [values, setValues] = useState<Record<string, string>>({});
   const [increments, setIncrements] = useState<Record<string, string>>({});
@@ -603,17 +673,25 @@ export function DocumentDetailPage() {
   const initializedDocRef = useRef<string | null>(null);
   const writeable = canWrite(role);
 
-  const { data: collection } = useQuery({
-    queryKey: ["collections", dbId, collId],
-    queryFn: () => getCollection(dbId!, collId!),
-    enabled: !!dbId && !!collId,
+  // 父集合 + 文档详情读换轨 useRecord（子视图 kit 化批）：id 未就绪即停用
+  //（与旧 enabled 同义）；文档键形 = kit record 键，OCC 更新命令的
+  // invalidates（同资源全 kind）打在其上，保存 ok 后详情自刷新。
+  const collectionRecord = useRecord(collectionsResource, {
+    id: collId ?? undefined,
+    scope: { projectId: projectId ?? undefined, dbId: dbId ?? undefined },
   });
+  const collection = collectionRecord.data;
 
-  const { data: document, isLoading } = useQuery({
-    queryKey: ["documents", dbId, collId, docId],
-    queryFn: () => getDocument(dbId!, collId!, docId!),
-    enabled: !!dbId && !!collId && !!docId,
+  const documentRecord = useRecord(documentsResource, {
+    id: docId ?? undefined,
+    scope: {
+      projectId: projectId ?? undefined,
+      dbId: dbId ?? undefined,
+      collId: collId ?? undefined,
+    },
   });
+  const document = documentRecord.data;
+  const isLoading = documentRecord.status === "loading";
 
   // 仅在切换到新文档（id 变化）时重建表单，避免后台 refetch 覆盖编辑中的草稿；
   // collection 未就绪时不初始化，防止以空 attributes 建表单。
@@ -645,52 +723,62 @@ export function DocumentDetailPage() {
     setEditing(false);
   };
 
-  const save = useMutation({
-    mutationFn: () => {
-      if (!document?.version || document.version <= 0) {
-        throw new Error("文档缺少 OCC 版本信息，请刷新后重试");
-      }
-      const increment: Record<string, number> = {};
-      for (const attr of collection?.attributes ?? []) {
-        const delta = increments[attr.key]?.trim();
-        if (!delta) continue;
-        const n = Number(delta);
-        if (!Number.isInteger(n)) {
-          throw new Error(`增量必须是整数: ${attr.key}`);
+  // OCC 主面（§12.5）：保存命令化——version 随 data/increment 同一次 PATCH；
+  // rejected.fieldErrors 回流字段红字；conflict（版本不匹配）→ 结果盒 +
+  // 「刷新重载」（fetchQuery fresh-read 重建表单，草稿按服务端态重置）。
+  // 失效 = descriptor 声明（kit documents 键全 kind——详情 record 键命中，
+  // §12.10-②）。
+  const save = useCommand(
+    updateDocumentCommand(dbId!, collId!, collection?.attributes ?? []),
+    {
+      scope: { projectId: projectId ?? undefined, dbId: dbId!, collId: collId! },
+      onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Document updated");
+        setIncrements({});
+          // 用响应文档重建表单，避免与（可能被自增/服务端归一化修改的）服务端状态失同步。
+          setValues(documentToValues(collection?.attributes ?? [], result.payload));
+          setEditing(false);
+        } else if (failure) {
+          toast.error(describeApiError(failure));
         }
-        if (n !== 0) increment[attr.key] = n;
-      }
-      return updateDocument(dbId!, collId!, docId!, {
-        data: buildDocumentData(collection!.attributes, values),
-        increment: Object.keys(increment).length > 0 ? increment : undefined,
-        // OCC：data 与 increment 同一次 PATCH 使用同一个版本。
-        version: document.version,
-      });
-    },
-    onSuccess: (doc) => {
-      toast.success("Document 已更新");
-      setIncrements({});
-      // 用响应文档重建表单，避免与（可能被自增/服务端归一化修改的）服务端状态失同步。
-      setValues(documentToValues(collection?.attributes ?? [], doc));
-      setEditing(false);
-      queryClient.invalidateQueries({ queryKey: ["documents", dbId, collId] });
-      queryClient.invalidateQueries({ queryKey: ["documents", dbId, collId, docId] });
-    },
-    onError: (err) => toast.error(err instanceof Error ? err.message : "保存失败"),
-  });
+        // rejected/conflict 不 toast——结果盒呈现（批 B 裁决 3）
+      },
+    }
+  );
 
-  const remove = useMutation({
-    mutationFn: () => {
-      if (!document?.version || document.version <= 0) {
-        throw new Error("文档缺少 OCC 版本信息，请刷新后重试");
+  // OCC 冲突的「刷新重载」：刻意的 fetchQuery fresh-read（staleTime 0 绕过
+  // 缓存重建草稿），非失效路径——保留（§12.5-3）；键/fn 经
+  // recordQueryOptions 单源（子视图 kit 化批——手拼键退役）。
+  const reloadAfterConflict = async () => {
+    save.reset();
+    const fresh = await queryClient.fetchQuery(
+      recordQueryOptions(
+        scoped(documentsResource, {
+          projectId: projectId ?? undefined,
+          dbId: dbId!,
+          collId: collId!,
+        }),
+        docId!,
+        { staleTime: 0 }
+      )
+    );
+    setValues(documentToValues(collection?.attributes ?? [], fresh));
+    setIncrements({});
+  };
+
+  const remove = useCommand(removeDocumentCommand(dbId!, collId!), {
+    scope: { projectId: projectId ?? undefined, dbId: dbId!, collId: collId! },
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Document deleted");
+        navigate({ to: `/console/databases/${dbId}/collections/${collId}/documents` });
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
       }
-      return deleteDocument(dbId!, collId!, docId!, document.version);
     },
-    onSuccess: () => {
-      toast.success("Document 已删除");
-      navigate(`/console/databases/${dbId}/collections/${collId}/documents`);
-    },
-    onError: (err) => toast.error(err instanceof Error ? err.message : "删除失败"),
   });
 
   const documentsPath = `/console/databases/${dbId}/collections/${collId}/documents`;
@@ -705,15 +793,20 @@ export function DocumentDetailPage() {
       title="Document"
       description={`ID: ${document.id}`}
       backTo={documentsPath}
-      backLabel="返回文档列表"
+      backLabel="Back to documents"
       actions={
         collection.is_system || !writeable || editing ? null : (
           <>
             <Button size="sm" variant="outline" onClick={startEdit}>
               <Pencil className="mr-2 h-4 w-4" />
-              编辑
+              Edit
             </Button>
-            <DeleteButton onConfirm={() => remove.mutate()} loading={remove.isPending} />
+            <DeleteButton
+              onConfirm={() =>
+                remove.mutate({ docId: docId!, version: document.version })
+              }
+              loading={remove.pending}
+            />
           </>
         )
       }
@@ -721,30 +814,58 @@ export function DocumentDetailPage() {
       <DetailGrid
         items={[
           { label: "ID", value: document.id, mono: true },
-          { label: "创建时间", value: formatDateTime(document.created_at, tz) },
-          { label: "更新时间", value: formatDateTime(document.updated_at, tz) },
+          { label: "Created", value: formatDateTime(document.created_at, tz) },
+          { label: "Updated", value: formatDateTime(document.updated_at, tz) },
         ]}
       />
       <Card className="mt-6">
         <CardContent className="pt-6">
           {editing ? (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault();
-                save.mutate();
+            <CommandForm
+              form={{
+                handleSubmit: () => {
+                  save.mutate({
+                    docId: docId!,
+                    values,
+                    increments,
+                    // OCC：data 与 increment 同一次 PATCH 使用同一个版本。
+                    version: document.version,
+                  });
+                },
               }}
-              className="space-y-4"
+              submitting={save.pending}
+              result={save.result}
+              resultAction={
+                save.result?.status === "conflict" ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => void reloadAfterConflict()}
+                  >
+                    Reload
+                  </Button>
+                ) : undefined
+              }
+              submitLabel="Save"
+              submittingLabel="Saving…"
+              cancelLabel="Cancel"
+              onCancel={cancelEdit}
             >
               <DocumentFormFields
                 attributes={collection.attributes}
                 values={values}
                 onChange={(key, value) => setValues((prev) => ({ ...prev, [key]: value }))}
+                errors={
+                  save.result?.status === "rejected" ? save.result.fieldErrors : undefined
+                }
               />
               {collection.attributes.some((a) => a.type === "integer" || a.type === "float") && (
-                <div className="rounded-lg border p-4 space-y-3 max-w-lg">
-                  <p className="text-sm font-medium">字段自增</p>
+                  <div className="rounded-lg border p-4 space-y-3 max-w-lg">
+                  <p className="text-sm font-medium">Field increments</p>
                   <p className="text-xs text-muted-foreground">
-                    对数值字段做原子增减，不覆盖当前值；保存后立即生效（增量必须为整数）。
+                    Atomically increment or decrement numeric fields without overwriting the
+                    current value; takes effect on save (increments must be integers).
                   </p>
                   <div className="grid gap-3 sm:grid-cols-2">
                     {collection.attributes
@@ -758,29 +879,23 @@ export function DocumentDetailPage() {
                             onChange={(e) =>
                               setIncrements((prev) => ({ ...prev, [attr.key]: e.target.value }))
                             }
-                            placeholder="如 1、-1"
+                            placeholder="e.g. 1, -1"
                             type="number"
                             step="any"
+                          />
+                          <FieldError
+                            message={
+                              save.result?.status === "rejected"
+                                ? save.result.fieldErrors?.[`${attr.key}Δ`]
+                                : undefined
+                            }
                           />
                         </div>
                       ))}
                   </div>
                 </div>
               )}
-              <div className="flex items-center gap-2">
-                <Button type="submit" disabled={save.isPending}>
-                  {save.isPending ? "保存中..." : "保存"}
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={cancelEdit}
-                  disabled={save.isPending}
-                >
-                  取消
-                </Button>
-              </div>
-            </form>
+            </CommandForm>
           ) : (
             <div className="space-y-4">
               <DocumentReadonlyFields

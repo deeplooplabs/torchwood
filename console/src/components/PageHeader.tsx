@@ -1,4 +1,4 @@
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation } from "@tanstack/react-router";
 import { ArrowLeft, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { pageIconElement } from "@/lib/nav";
@@ -18,7 +18,7 @@ export function PageHeader({
   icon: Icon,
   actions,
   backTo,
-  backLabel = "返回列表",
+  backLabel = "Back to list",
 }: PageHeaderProps) {
   const { pathname } = useLocation();
   const iconClass = "h-5 w-5 shrink-0 text-muted-foreground";

@@ -1,8 +1,12 @@
-import { Link, NavLink, Outlet, useNavigate, useParams } from "react-router-dom";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { NavLink } from "@/router/nav-link";
+import { Outlet } from "@/router/outlet-context.tsx";
+import { useCommand, useRecord } from "@lynxland/uikit-core";
 import { ArrowLeft, FileText, Layers, Radio } from "lucide-react";
 import { toast } from "sonner";
-import { getDatabase, getCollection, deleteCollection } from "@/api/databases";
+import { collectionsResource, databasesResource, removeCollectionCommand } from "@/kit/databases";
+import { describeApiError } from "@/kit/errors";
+import { useAuth } from "@/hooks/useAuth";
 import { useAdminRole, isPlatformAdmin } from "@/hooks/useAdminRole";
 import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -24,30 +28,42 @@ const navLinkClass = ({ isActive }: { isActive: boolean }) =>
   );
 
 export function CollectionLayout() {
-  const { dbId, collId } = useParams<{ dbId: string; collId: string }>();
+  const { dbId, collId } = useParams({ strict: false });
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const { projectId } = useAuth();
   const { role } = useAdminRole();
   const platformAdmin = isPlatformAdmin(role);
 
-  const { data: database } = useQuery({
-    queryKey: ["databases", dbId],
-    queryFn: () => getDatabase(dbId!),
-    enabled: !!dbId,
+  // 父子详情读换轨 useRecord（子视图 kit 化批）：id 未就绪即停用（与旧
+  // enabled 同义）；scope 显式全量，projectId 未就绪由声明键自动停用。
+  const databaseRecord = useRecord(databasesResource, {
+    id: dbId ?? undefined,
+    scope: { projectId: projectId ?? undefined },
   });
-
-  const { data: collection, isLoading } = useQuery({
-    queryKey: ["collections", dbId, collId],
-    queryFn: () => getCollection(dbId!, collId!),
-    enabled: !!dbId && !!collId,
+  const collectionRecord = useRecord(collectionsResource, {
+    id: collId ?? undefined,
+    scope: { projectId: projectId ?? undefined, dbId: dbId ?? undefined },
   });
+  const database = databaseRecord.data;
+  const collection = collectionRecord.data;
+  const isLoading = collectionRecord.status === "loading";
 
-  const remove = useMutation({
-    mutationFn: () => deleteCollection(dbId!, collId!),
-    onSuccess: () => {
-      toast.success("Collection 已删除");
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId] });
-      navigate(`/console/databases/${dbId}`);
+  // 删除命令化：失效 = kit collections 键 + 存量前缀（resource.legacyKeys
+  // 声明，§12.10-②）。DeleteButton 无表单容器——结果分支 toast。
+  // 0.4.0 类型执法：显式命令 scope 必须覆盖声明键全集；参数/项目未就绪时
+  // 命令不可达（下方 NotFound 兜底），scope 缺省走 Provider 解析链。
+  const commandScope = projectId && dbId ? { projectId, dbId } : undefined;
+  const remove = useCommand(removeCollectionCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Collection deleted");
+        navigate({ to: `/console/databases/${dbId}` });
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -64,24 +80,27 @@ export function CollectionLayout() {
         title={
           <span className="inline-flex items-center gap-2">
             {collection.name}
-            {collection.disabled && <Badge variant="destructive">已停用</Badge>}
+            {collection.disabled && <Badge variant="destructive">Disabled</Badge>}
             {/* 系统集合不经本页管理；徽章仅兜底 is_system。 */}
-            {collection.is_system && <Badge variant="secondary">系统</Badge>}
+            {collection.is_system && <Badge variant="secondary">System</Badge>}
           </span>
         }
         description={database ? `${database.name} · ${collection.id}` : collection.id}
         actions={
           collection.is_system || !platformAdmin ? undefined : (
-            <DeleteButton onConfirm={() => remove.mutate()} loading={remove.isPending} />
+            <DeleteButton
+              onConfirm={() => remove.mutate({ dbId: dbId!, collId: collId! })}
+              loading={remove.pending}
+            />
           )
         }
       />
 
       <div className="space-y-4">
         <Button variant="ghost" size="sm" className="w-fit" asChild>
-          <Link to={`/console/databases/${dbId}`}>
+          <Link to="/console/databases/$dbId" params={{ dbId: dbId }}>
             <ArrowLeft className="mr-2 h-4 w-4" />
-            返回 Database
+            Back to database
           </Link>
         </Button>
 
@@ -92,13 +111,13 @@ export function CollectionLayout() {
           </NavLink>
           <NavLink to={`${basePath}/documents`} className={navLinkClass}>
             <FileText className="h-4 w-4" />
-            文档
+            Documents
           </NavLink>
           {/* 试听：仅 platform admin；系统 / 停用集合 Realtime 订阅会被拒，不展示 */}
           {platformAdmin && !collection.is_system && !collection.disabled && (
             <NavLink to={`${basePath}/listen`} className={navLinkClass}>
               <Radio className="h-4 w-4" />
-              试听
+              Listen
             </NavLink>
           )}
         </nav>

@@ -1,30 +1,36 @@
-import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useParams } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useMutation } from "@tanstack/react-query";
+import { Link, useParams } from "@tanstack/react-router";
+import { useCollection, useCollectionData, useCommand, useRecord } from "@lynxland/uikit-core";
+import type { LegacyColumnDef } from "@tanstack/react-table/legacy";
 import { toast } from "sonner";
 import { Pencil, Plus, Trophy } from "lucide-react";
 import {
-  createBoard,
-  deleteBoard,
-  deleteBoardEntry,
-  getBoard,
   getBoardEntry,
-  getSettlement,
-  listSettlements,
   LEADERBOARD_PERIOD_KINDS,
   LEADERBOARD_POLICIES,
   LEADERBOARD_SORTS,
   LEADERBOARD_TIE_BREAKS,
-  listBoardPeriods,
-  listBoardTop,
-  listBoards,
-  rerunSettlement,
-  updateBoard,
-  voidSettlement,
   type LeaderboardBoard,
   type LeaderboardScoreSnapshot,
   type LeaderboardSettlement,
 } from "@/api/leaderboards";
+import {
+  boardPeriodsResource,
+  boardSettlementsResource,
+  boardTopResource,
+  boardsResource,
+  boardsSearch,
+  createBoardCommand,
+  updateBoardCommand,
+  removeBoardCommand,
+  removeBoardEntryDescriptor,
+  voidSettlementDescriptor,
+  rerunSettlementDescriptor,
+  type LeaderboardSettlementDetail,
+} from "@/kit/leaderboards";
+import { describeApiError } from "@/kit/errors";
+import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
@@ -46,112 +52,171 @@ import {
   DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
-import { ResourceListPage } from "@/components/list/ResourceListPage";
 import { ListPaginationKeyset } from "@/components/list/ListToolbar";
 import { useServerPaging } from "@/hooks/useServerPaging";
 import { RowDeleteButton } from "@/components/resource/shared";
-import type { ColumnDef } from "@/components/list/DataTable";
 import { useUserTimezone } from "@/hooks/useTimezone";
 import { formatDateTime } from "@/lib/datetime";
-
-// 工厂：时区来自管理员偏好（hook 无法在模块级使用），由列表页传入。
-const boardColumns = (tz: string): ColumnDef<LeaderboardBoard>[] => [
-  {
-    key: "id",
-    header: "榜 ID",
-    cell: (b) => <Link className="font-medium underline-offset-2 hover:underline" to={`/console/leaderboards/${b.id}`}>{b.id}</Link>,
-  },
-  {
-    key: "period",
-    header: "期 / 时区",
-    cell: (b) => (
-      <span className="text-sm">
-        {b.period_kind === "none" ? "全期" : `${b.period_kind}${b.period_tz ? ` · ${b.period_tz}` : ""}`}
-      </span>
-    ),
-  },
-  {
-    key: "semantics",
-    header: "排序 / 合并",
-    cell: (b) => (
-      <div className="flex flex-wrap gap-1">
-        <Badge variant="secondary">{b.sort ?? "desc"}</Badge>
-        <Badge variant="outline">{b.policy ?? "best"}</Badge>
-        {b.tiebreak_order ? <Badge variant="outline">tb:{b.tiebreak_order}</Badge> : null}
-        <Badge variant="outline">{b.tie_break ?? "parallel"}</Badge>
-      </div>
-    ),
-  },
-  {
-    key: "client_submit",
-    header: "客户端提交",
-    cell: (b) =>
-      b.client_submit ? <Badge>开放</Badge> : <Badge variant="outline">仅服务端</Badge>,
-  },
-  {
-    key: "limit",
-    header: "限频 / 保留",
-    cell: (b) => (
-      <span className="text-sm text-muted-foreground">
-        {b.per_subject_submit_limit ?? 100}/期 · {b.retention_periods ? `${b.retention_periods} 期` : "永久"}
-      </span>
-    ),
-  },
-  {
-    key: "updated_at",
-    header: "更新时间",
-    cell: (b) => (b.updated_at ? formatDateTime(b.updated_at, tz) : "—"),
-  },
-];
+import { PageHeader } from "@/components/PageHeader";
+import { DataTable } from "@/components/kit/query/data-table";
+import { ListPage as KitListPage } from "@/components/kit/query/list-page";
 
 export function LeaderboardsListPage() {
-  const queryClient = useQueryClient();
   const tz = useUserTimezone();
-  const { data: boards = [], isLoading } = useQuery({
-    queryKey: ["leaderboards-boards"],
-    queryFn: listBoards,
-  });
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ["leaderboards-boards"] });
+  const [search, setSearch] = useState("");
 
-  const remove = useMutation({
-    mutationFn: deleteBoard,
-    onSuccess: () => {
-      toast.success("榜已删除（条目级联删除）");
-      invalidate();
+  // 列表 fleet 化（§12.9-2）：boards 端点全量返回（非分页、无服务端过滤），
+  // useCollection 只吃四态/错误收敛面；榜 ID 页内搜索保持本地态（旧页语义）。
+  // 旧页 fetch 不随项目禁用 → 无 enabled 门（scope 分区缓存归 Provider 单源，
+  // §12.10-③）。
+  const list = useCollection(boardsResource, {
+    from: "/console/leaderboards",
+    search: boardsSearch,
+  });
+
+  // 写路径命令化（§12.3）：remove 挂榜资源——kit 集合键由 useCommand 自动
+  // 失效（现页 refresh 桥退场）；toast 单源 onSettled。
+  const remove = useCommand(removeBoardCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Board deleted (entries are cascade-deleted)");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  return (
-    <ResourceListPage
-      title="排行榜"
-      description="榜配置（期 / 排序 / 合并策略 / 限频 / 保留 / 奖励规则）。作弊处理：进入榜详情删条目——封榜后的期不可变；结算见详情页。"
-      searchPlaceholder="搜索榜 ID..."
-      isLoading={isLoading}
-      items={boards}
-      columns={boardColumns(tz)}
-      getSearchText={(b) => `${b.id} ${b.subject_kind ?? ""}`}
-      toolbarActions={
-        <CreateBoardDialog onCreated={invalidate} />
-      }
-      rowActions={(b) => (
+  const getSearchText = useCallback(
+    (b: LeaderboardBoard) => `${b.id} ${b.subject_kind ?? ""}`.toLowerCase(),
+    []
+  );
+  const shown =
+    search === ""
+      ? list.rows
+      : list.rows.filter((b) => getSearchText(b).includes(search.toLowerCase()));
+  // 搜索过滤的句柄视图（页面投影——四态以服务端句柄为准，表体吃过滤行）
+  const shownList = useMemo(() => ({ ...list, rows: shown }), [list, shown]);
+
+  const columns: LegacyColumnDef<LeaderboardBoard, unknown>[] = [
+    {
+      id: "id",
+      header: "Board ID",
+      cell: ({ row }) => (
+        <Link
+          className="font-medium underline-offset-2 hover:underline"
+          to="/console/leaderboards/$boardId" params={{ boardId: row.original.id }}
+        >
+          {row.original.id}
+        </Link>
+      ),
+    },
+    {
+      id: "period",
+      header: "Period / Time zone",
+      cell: ({ row }) => (
+        <span className="text-sm">
+          {row.original.period_kind === "none"
+            ? "All-time"
+            : `${row.original.period_kind}${row.original.period_tz ? ` · ${row.original.period_tz}` : ""}`}
+        </span>
+      ),
+    },
+    {
+      id: "semantics",
+      header: "Sort / Merge",
+      cell: ({ row }) => (
+        <div className="flex flex-wrap gap-1">
+          <Badge variant="secondary">{row.original.sort ?? "desc"}</Badge>
+          <Badge variant="outline">{row.original.policy ?? "best"}</Badge>
+          {row.original.tiebreak_order ? (
+            <Badge variant="outline">tb:{row.original.tiebreak_order}</Badge>
+          ) : null}
+          <Badge variant="outline">{row.original.tie_break ?? "parallel"}</Badge>
+        </div>
+      ),
+    },
+    {
+      id: "client_submit",
+      header: "Client submit",
+      cell: ({ row }) =>
+        row.original.client_submit ? <Badge>Open</Badge> : <Badge variant="outline">Server only</Badge>,
+    },
+    {
+      id: "limit",
+      header: "Rate limit / Retention",
+      cell: ({ row }) => (
+        <span className="text-sm text-muted-foreground">
+          {row.original.per_subject_submit_limit ?? 100}/period ·{" "}
+          {row.original.retention_periods ? `${row.original.retention_periods} periods` : "Forever"}
+        </span>
+      ),
+    },
+    {
+      id: "updated_at",
+      header: "Updated",
+      cell: ({ row }) => (row.original.updated_at ? formatDateTime(row.original.updated_at, tz) : "—"),
+    },
+    {
+      id: "actions",
+      header: "Actions",
+      cell: ({ row }) => (
         <div className="flex items-center gap-1">
-          <EditBoardDialog board={b} onSaved={invalidate} />
+          <EditBoardDialog board={row.original} />
           <RowDeleteButton
-            onConfirm={() => remove.mutate(b.id)}
-            loading={remove.isPending}
+            onConfirm={() => remove.mutate({ id: row.original.id })}
+            loading={remove.pending}
           />
         </div>
-      )}
-      emptyTitle="暂无排行榜"
-      emptyDescription="创建第一个榜后即可开始提交分数"
-    />
+      ),
+    },
+  ];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader
+        title="Leaderboards"
+        description="Board configuration (period / sort / merge policy / rate limit / retention / reward rules). To handle cheating, delete entries from the board detail — sealed periods are immutable; see the detail page for settlements."
+      />
+
+      <KitListPage
+        list={shownList}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2 px-4 pb-2 pt-2">
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search board ID..."
+              className="h-8 w-56"
+            />
+            <div className="ml-auto">
+              <CreateBoardDialog />
+            </div>
+          </div>
+        }
+        emptyTitle={search !== "" ? "No matching leaderboards" : "No leaderboards yet"}
+        emptyDescription={
+          search !== ""
+            ? "Adjust the search term, or clear it to show all boards"
+            : "Create your first board to start submitting scores"
+        }
+      >
+        <div className="px-6 pb-2 pt-2">
+          <DataTable
+            list={shownList}
+            columns={columns}
+            getRowId={(row) => row.id}
+          />
+        </div>
+      </KitListPage>
+    </div>
   );
 }
 
 const inputCls = "space-y-2";
 
-function CreateBoardDialog({ onCreated }: { onCreated: () => void }) {
+function CreateBoardDialog() {
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState({
     id: "",
@@ -170,35 +235,41 @@ function CreateBoardDialog({ onCreated }: { onCreated: () => void }) {
     rewards: [] as Array<{ rank_min: string; rank_max: string; value_min: string; asset_code: string; amount: string }>,
   });
 
-  const mutation = useMutation({
-    mutationFn: createBoard,
-    onSuccess: () => {
-      toast.success("榜已创建");
-      setOpen(false);
-      onCreated();
+  // 创建命令接线（§12.3）：kit 榜集合自动失效（onCreated 桥退场）；输入 =
+  // 现页面提交形（rewards 映射留在提交处）。toast 单源 onSettled。
+  const create = useCommand(createBoardCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Board created");
+        setOpen(false);
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogTrigger asChild>
-        <Button>
+        <Button size="sm" className="ml-auto">
           <Plus className="h-4 w-4 mr-2" />
-          新建榜
+          New board
         </Button>
       </DialogTrigger>
       <DialogContent className="max-h-[85vh] overflow-y-auto">
         <DialogHeader>
-          <DialogTitle>新建排行榜</DialogTitle>
+          <DialogTitle>New leaderboard</DialogTitle>
           <DialogDescription>
-            排序 / tiebreak / 期类型 / 合并策略在有条目后不可修改
+            Sort / tiebreak / period type / merge policy cannot be changed once entries exist
           </DialogDescription>
         </DialogHeader>
         <form
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            mutation.mutate({
+            create.mutate({
               id: form.id,
               sort: form.sort,
               tiebreak_order: form.tiebreakOrder || undefined,
@@ -225,18 +296,18 @@ function CreateBoardDialog({ onCreated }: { onCreated: () => void }) {
           }}
         >
           <div className={inputCls}>
-            <Label htmlFor="board-id">榜 ID</Label>
+            <Label htmlFor="board-id">Board ID</Label>
             <Input
               id="board-id"
               value={form.id}
               onChange={(e) => setForm({ ...form, id: e.target.value })}
-              placeholder="daily_final（^[a-z_][a-z0-9_]*$ ≤40）"
+              placeholder="daily_final (^[a-z_][a-z0-9_]*$ ≤40)"
               required
             />
           </div>
           <div className="grid grid-cols-2 gap-3">
             <div className={inputCls}>
-              <Label>主值排序</Label>
+              <Label>Primary sort</Label>
               <Select value={form.sort} onValueChange={(v) => setForm({ ...form, sort: v })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -245,20 +316,20 @@ function CreateBoardDialog({ onCreated }: { onCreated: () => void }) {
               </Select>
             </div>
             <div className={inputCls}>
-              <Label>tiebreak 列（可选）</Label>
+              <Label>Tiebreak column (optional)</Label>
               <Select
                 value={form.tiebreakOrder || "none"}
                 onValueChange={(v) => setForm({ ...form, tiebreakOrder: v === "none" ? "" : v })}
               >
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="none">不声明</SelectItem>
+                  <SelectItem value="none">None</SelectItem>
                   {LEADERBOARD_SORTS.map((s) => <SelectItem key={s} value={s}>{s}</SelectItem>)}
                 </SelectContent>
               </Select>
             </div>
             <div className={inputCls}>
-              <Label>并列裁决</Label>
+              <Label>Tie break</Label>
               <Select value={form.tieBreak} onValueChange={(v) => setForm({ ...form, tieBreak: v })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -267,7 +338,7 @@ function CreateBoardDialog({ onCreated }: { onCreated: () => void }) {
               </Select>
             </div>
             <div className={inputCls}>
-              <Label>合并策略</Label>
+              <Label>Merge policy</Label>
               <Select value={form.policy} onValueChange={(v) => setForm({ ...form, policy: v })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -276,7 +347,7 @@ function CreateBoardDialog({ onCreated }: { onCreated: () => void }) {
               </Select>
             </div>
             <div className={inputCls}>
-              <Label>期类型</Label>
+              <Label>Period type</Label>
               <Select value={form.periodKind} onValueChange={(v) => setForm({ ...form, periodKind: v })}>
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
@@ -285,7 +356,7 @@ function CreateBoardDialog({ onCreated }: { onCreated: () => void }) {
               </Select>
             </div>
             <div className={inputCls}>
-              <Label>期时区（IANA）</Label>
+              <Label>Period time zone (IANA)</Label>
               <Input
                 value={form.periodTz}
                 onChange={(e) => setForm({ ...form, periodTz: e.target.value })}
@@ -294,24 +365,24 @@ function CreateBoardDialog({ onCreated }: { onCreated: () => void }) {
               />
             </div>
             <div className={inputCls}>
-              <Label>分数下限（可选）</Label>
+              <Label>Score min (optional)</Label>
               <Input value={form.valueMin} onChange={(e) => setForm({ ...form, valueMin: e.target.value })} placeholder="0" />
             </div>
             <div className={inputCls}>
-              <Label>分数上限（可选）</Label>
+              <Label>Score max (optional)</Label>
               <Input value={form.valueMax} onChange={(e) => setForm({ ...form, valueMax: e.target.value })} placeholder="3080" />
             </div>
             <div className={inputCls}>
-              <Label>每期每主体提交上限</Label>
+              <Label>Submissions per subject per period</Label>
               <Input type="number" min={1} max={10000} value={form.limit} onChange={(e) => setForm({ ...form, limit: e.target.value })} />
             </div>
             <div className={inputCls}>
-              <Label>保留期数（0=永久）</Label>
+              <Label>Retention periods (0 = forever)</Label>
               <Input type="number" min={0} value={form.retention} onChange={(e) => setForm({ ...form, retention: e.target.value })} />
             </div>
           </div>
           <div className={inputCls}>
-            <Label>主体类型（展示提示，无语义）</Label>
+            <Label>Subject type (display hint, no semantics)</Label>
             <Input value={form.subjectKind} onChange={(e) => setForm({ ...form, subjectKind: e.target.value })} />
           </div>
           <RewardRulesEditor
@@ -325,12 +396,12 @@ function CreateBoardDialog({ onCreated }: { onCreated: () => void }) {
               checked={form.clientSubmit}
               onChange={(e) => setForm({ ...form, clientSubmit: e.target.checked })}
             />
-            <Label htmlFor="client-submit">允许终端用户直接提交（client_submit）</Label>
+            <Label htmlFor="client-submit">Allow end users to submit directly (client_submit)</Label>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>取消</Button>
-            <Button type="submit" disabled={mutation.isPending}>
-              {mutation.isPending ? "创建中…" : "创建"}
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={create.pending}>
+              {create.pending ? "Creating…" : "Create"}
             </Button>
           </DialogFooter>
         </form>
@@ -339,7 +410,7 @@ function CreateBoardDialog({ onCreated }: { onCreated: () => void }) {
   );
 }
 
-function EditBoardDialog({ board, onSaved }: { board: LeaderboardBoard; onSaved: () => void }) {
+function EditBoardDialog({ board }: { board: LeaderboardBoard }) {
   const [open, setOpen] = useState(false);
   const [valueMin, setValueMin] = useState(board.value_min ?? "");
   const [valueMax, setValueMax] = useState(board.value_max ?? "");
@@ -348,12 +419,18 @@ function EditBoardDialog({ board, onSaved }: { board: LeaderboardBoard; onSaved:
   const [retention, setRetention] = useState(String(board.retention_periods ?? 0));
   const [subjectKind, setSubjectKind] = useState(board.subject_kind ?? "user");
 
-  const mutation = useMutation({
-    mutationFn: (input: Parameters<typeof updateBoard>[1]) => updateBoard(board.id, input),
-    onSuccess: () => {
-      toast.success("榜已更新");
-      setOpen(false);
-      onSaved();
+  // 编辑命令接线（§12.3）：kit 榜集合自动失效（onSaved 桥退场）；输入 =
+  // 现页面提交形（clear_value_bounds 等语义留在提交处）。
+  const update = useCommand(updateBoardCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Board updated");
+        setOpen(false);
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -366,16 +443,17 @@ function EditBoardDialog({ board, onSaved }: { board: LeaderboardBoard; onSaved:
       </DialogTrigger>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>编辑榜（可变字段）</DialogTitle>
+          <DialogTitle>Edit board (mutable fields)</DialogTitle>
           <DialogDescription>
-            {board.id} · 排序 / 期 / 合并策略在有条目后不可改
+            {board.id} · Sort / period / merge policy cannot be changed once entries exist
           </DialogDescription>
         </DialogHeader>
         <form
           className="space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            mutation.mutate({
+            update.mutate({
+              id: board.id,
               clear_value_bounds: valueMin === "" && valueMax === "",
               value_min: valueMin === "" ? undefined : valueMin,
               value_max: valueMax === "" ? undefined : valueMax,
@@ -388,24 +466,24 @@ function EditBoardDialog({ board, onSaved }: { board: LeaderboardBoard; onSaved:
         >
           <div className="grid grid-cols-2 gap-3">
             <div className={inputCls}>
-              <Label>分数下限</Label>
+              <Label>Score min</Label>
               <Input value={valueMin} onChange={(e) => setValueMin(e.target.value)} />
             </div>
             <div className={inputCls}>
-              <Label>分数上限</Label>
+              <Label>Score max</Label>
               <Input value={valueMax} onChange={(e) => setValueMax(e.target.value)} />
             </div>
             <div className={inputCls}>
-              <Label>每期每主体提交上限</Label>
+              <Label>Submissions per subject per period</Label>
               <Input type="number" min={1} max={10000} value={limit} onChange={(e) => setLimit(e.target.value)} />
             </div>
             <div className={inputCls}>
-              <Label>保留期数（0=永久）</Label>
+              <Label>Retention periods (0 = forever)</Label>
               <Input type="number" min={0} value={retention} onChange={(e) => setRetention(e.target.value)} />
             </div>
           </div>
           <div className={inputCls}>
-            <Label>主体类型</Label>
+            <Label>Subject type</Label>
             <Input value={subjectKind} onChange={(e) => setSubjectKind(e.target.value)} />
           </div>
           <div className="flex items-center gap-2">
@@ -414,12 +492,12 @@ function EditBoardDialog({ board, onSaved }: { board: LeaderboardBoard; onSaved:
               checked={clientSubmit}
               onChange={(e) => setClientSubmit(e.target.checked)}
             />
-            <Label htmlFor={`cs-${board.id}`}>允许终端用户直接提交</Label>
+            <Label htmlFor={`cs-${board.id}`}>Allow end users to submit directly</Label>
           </div>
           <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setOpen(false)}>取消</Button>
-            <Button type="submit" disabled={mutation.isPending}>
-              {mutation.isPending ? "保存中…" : "保存"}
+            <Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button>
+            <Button type="submit" disabled={update.pending}>
+              {update.pending ? "Saving…" : "Save"}
             </Button>
           </DialogFooter>
         </form>
@@ -429,19 +507,22 @@ function EditBoardDialog({ board, onSaved }: { board: LeaderboardBoard; onSaved:
 }
 
 export function BoardDetailPage() {
-  const { boardId } = useParams<{ boardId: string }>();
-  const queryClient = useQueryClient();
+  const { boardId } = useParams({ strict: false });
+  const { projectId } = useAuth();
   const tz = useUserTimezone();
-  const { data: board } = useQuery({
-    queryKey: ["leaderboards-board", boardId],
-    queryFn: () => getBoard(boardId!),
-    enabled: !!boardId,
+  // 榜详情读换轨 useRecord（子视图 kit 化批——反身缺口#1 闭合）：id 未就绪
+  // 即停用（与旧 enabled 同义）；update/remove 缺省同资源失效现命中详情
+  // record 键（旧页详情读无失效桥，保存后详情不刷新）。
+  const boardRecord = useRecord(boardsResource, {
+    id: boardId ?? undefined,
+    scope: { projectId: projectId ?? undefined },
   });
-  const { data: periods = [] } = useQuery({
-    queryKey: ["leaderboards-periods", boardId],
-    queryFn: () => listBoardPeriods(boardId!),
-    enabled: !!boardId,
+  const board = boardRecord.data;
+  // 期列表换轨 leaderboards-periods 资源伴读绑定（整取方言——端点无分页）。
+  const periodsData = useCollectionData(boardPeriodsResource, {
+    scope: { projectId: projectId ?? undefined, boardId },
   });
+  const periods = periodsData.rows;
   const [period, setPeriod] = useState<string>("");
   const activePeriod = period || periods[0] || "";
   const topPaging = useServerPaging();
@@ -450,24 +531,17 @@ export function BoardDetailPage() {
     topPaging.reset();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [boardId, activePeriod]);
-  const { data: top, isLoading: topLoading } = useQuery({
-    queryKey: [
-      "leaderboards-top",
-      boardId,
-      activePeriod,
-      topPaging.pageSize,
-      topPaging.pageToken,
-    ],
-    queryFn: () =>
-      listBoardTop(boardId!, {
-        period: activePeriod || undefined,
-        pageSize: topPaging.pageSize,
-        pageToken: topPaging.pageToken,
-      }),
-    enabled: !!boardId,
-    placeholderData: (prev) => prev,
+  // top 榜换轨 leaderboards-top 资源伴读绑定（子视图 kit 化批）：activePeriod
+  // 进 scope 对象不进声明键（对象全键进 queryKey，期切换 = 新键）；游标/页
+  // 大小 = window。旧页 enabled 只有 !!boardId（scopeReady 已覆盖；空 period
+  // 照旧取服务端默认期）→ 不再手动门；旧 placeholderData = keepPrevious
+  // 缺省 true（零代码）。
+  const top = useCollectionData(boardTopResource, {
+    scope: { projectId: projectId ?? undefined, boardId, period: activePeriod },
+    window: { size: topPaging.pageSize, cursor: topPaging.pageToken || undefined },
   });
-  const topEntries = top?.rows ?? [];
+  const topEntries = top.rows;
+  const topLoading = top.status === "loading";
 
   const [lookupSubject, setLookupSubject] = useState("");
   const [lookupResult, setLookupResult] = useState<LeaderboardScoreSnapshot | null>(null);
@@ -477,17 +551,26 @@ export function BoardDetailPage() {
     onError: () => setLookupResult(null),
   });
 
-  const removeEntry = useMutation({
-    mutationFn: (subjectId: string) => deleteBoardEntry(boardId!, activePeriod, subjectId),
-    onSuccess: () => {
-      toast.success("条目已删除（仅未封榜期可删）");
-      queryClient.invalidateQueries({ queryKey: ["leaderboards-top", boardId] });
-      queryClient.invalidateQueries({ queryKey: ["leaderboards-periods", boardId] });
+  // 条目删除命令接线（独立 descriptor）：失效 = descriptor invalidates 声明
+  //（kit leaderboards-top/periods 键——期集合由条目派生连带；结算面收窄剔除；
+  // 子视图 kit 化批 legacyKeys 宽桥退役）。裸 descriptor 不采纳 Provider
+  // context → 显式全量 scope（projectId 环境态 + 路径 boardId）；toast 单源
+  // onSettled（§12.3）。
+  const removeEntry = useCommand(removeBoardEntryDescriptor, {
+    scope: { projectId: projectId ?? undefined, boardId },
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Entry deleted (only unsealed periods can be deleted)");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
   if (!board) {
-    return <div className="p-6 text-sm text-muted-foreground">加载中…</div>;
+    return <div className="p-6 text-sm text-muted-foreground">Loading…</div>;
   }
 
   return (
@@ -497,28 +580,28 @@ export function BoardDetailPage() {
         <div>
           <h1 className="text-xl font-semibold">{board.id}</h1>
           <p className="text-sm text-muted-foreground">
-            {board.period_kind === "none" ? "全期" : `${board.period_kind} · ${board.period_tz}`}
+            {board.period_kind === "none" ? "All-time" : `${board.period_kind} · ${board.period_tz}`}
             {" · "}{board.sort ?? "desc"} / {board.policy ?? "best"}
             {board.tiebreak_order ? ` · tiebreak:${board.tiebreak_order}` : ""}
             {` · ${board.tie_break ?? "parallel"}`}
             {board.value_min !== undefined || board.value_max !== undefined
-              ? ` · 分数域 [${board.value_min ?? "-∞"}, ${board.value_max ?? "+∞"}]`
+              ? ` · Score range [${board.value_min ?? "-∞"}, ${board.value_max ?? "+∞"}]`
               : ""}
           </p>
         </div>
       </div>
 
       <div className="flex items-center gap-3">
-        <Label>期</Label>
+        <Label>Period</Label>
         <Select value={activePeriod} onValueChange={setPeriod}>
-          <SelectTrigger className="w-48"><SelectValue placeholder="选择期" /></SelectTrigger>
+          <SelectTrigger className="w-48"><SelectValue placeholder="Select period" /></SelectTrigger>
           <SelectContent>
-            {periods.length === 0 ? <SelectItem value="all">当前期（无历史期条目）</SelectItem> : null}
+            {periods.length === 0 ? <SelectItem value="all">Current period (no past-period entries)</SelectItem> : null}
             {periods.map((p) => <SelectItem key={p} value={p}>{p}</SelectItem>)}
           </SelectContent>
         </Select>
-        {top ? (
-          <span className="text-sm text-muted-foreground">共 {top.total} 条</span>
+        {top.total !== undefined ? (
+          <span className="text-sm text-muted-foreground">{top.total} total</span>
         ) : null}
       </div>
 
@@ -531,15 +614,15 @@ export function BoardDetailPage() {
               <th className="p-2">subject</th>
               <th className="p-2">value</th>
               {board.tiebreak_order ? <th className="p-2">tiebreak</th> : null}
-              <th className="p-2">更新时间</th>
+              <th className="p-2">Updated</th>
               <th className="p-2" />
             </tr>
           </thead>
           <tbody>
             {topLoading ? (
-              <tr><td className="p-2 text-muted-foreground" colSpan={7}>加载中…</td></tr>
+              <tr><td className="p-2 text-muted-foreground" colSpan={7}>Loading…</td></tr>
             ) : topEntries.length === 0 ? (
-              <tr><td className="p-2 text-muted-foreground" colSpan={7}>该期暂无条目</td></tr>
+              <tr><td className="p-2 text-muted-foreground" colSpan={7}>No entries for this period</td></tr>
             ) : (
               topEntries.map((e) => (
                 <tr key={e.subject_id} className="border-b last:border-0">
@@ -553,8 +636,14 @@ export function BoardDetailPage() {
                   </td>
                   <td className="p-2">
                     <RowDeleteButton
-                      onConfirm={() => removeEntry.mutate(e.subject_id)}
-                      loading={removeEntry.isPending}
+                      onConfirm={() =>
+                        removeEntry.mutate({
+                          boardId: boardId!,
+                          period: activePeriod,
+                          subjectId: e.subject_id,
+                        })
+                      }
+                      loading={removeEntry.pending}
                     />
                   </td>
                 </tr>
@@ -567,9 +656,9 @@ export function BoardDetailPage() {
           pageSize={topPaging.pageSize}
           rowCount={topEntries.length}
           hasPrev={topPaging.hasPrev}
-          hasNext={!!top?.nextPageToken}
+          hasNext={!!top.segment?.nextCursor}
           onPrev={topPaging.goPrev}
-          onNext={() => topPaging.goNext(top?.nextPageToken)}
+          onNext={() => topPaging.goNext(top.segment?.nextCursor)}
           onPageSizeChange={topPaging.setPageSize}
         />
       </div>
@@ -577,7 +666,7 @@ export function BoardDetailPage() {
       <div className="rounded-md border p-4">
         <div className="flex items-end gap-2">
           <div className={inputCls}>
-            <Label>按 subject 查条目</Label>
+            <Label>Look up entry by subject</Label>
             <Input
               value={lookupSubject}
               onChange={(e) => setLookupSubject(e.target.value)}
@@ -590,7 +679,7 @@ export function BoardDetailPage() {
             disabled={!lookupSubject.trim() || lookup.isPending}
             onClick={() => lookup.mutate()}
           >
-            查询
+            Look up
           </Button>
         </div>
         {lookupResult ? (
@@ -600,11 +689,11 @@ export function BoardDetailPage() {
               {" · "}rank = {lookupResult.rank}
               {" · "}position = {lookupResult.position}
               {" · "}below = {lookupResult.below}
-              {" · "}提交 {lookupResult.entry.submit_count ?? 1} 次
+              {" · "}submitted {lookupResult.entry.submit_count ?? 1} times
             </div>
           ) : (
             <div className="mt-3 text-sm text-muted-foreground">
-              该期无此条目（total = {lookupResult.total}）
+              No entry for this period (total = {lookupResult.total})
             </div>
           )
         ) : null}
@@ -628,7 +717,7 @@ function RewardRulesEditor({
     onChange(rules.map((r, j) => (j === i ? { ...r, ...patch } : r)));
   return (
     <div className="space-y-2">
-      <Label>奖励规则（Phase 2 结算；边界语义跟随 tie_break）</Label>
+      <Label>Reward rules (Phase 2 settlement; boundary semantics follow tie_break)</Label>
       {rules.map((r, i) => (
         <div key={i} className="grid grid-cols-6 gap-2 items-center">
           <Input
@@ -665,63 +754,77 @@ function RewardRulesEditor({
         onClick={() => onChange([...rules, { rank_min: "", rank_max: "", value_min: "", asset_code: "", amount: "" }])}
       >
         <Plus className="h-3 w-3 mr-1" />
-        添加规则
+        Add rule
       </Button>
       {periodKind === "none" ? (
-        <p className="text-xs text-muted-foreground">全期榜不支持奖励（无封榜时点）</p>
+        <p className="text-xs text-muted-foreground">All-time boards do not support rewards (there is no sealing point)</p>
       ) : null}
     </div>
   );
 }
 
 function SettlementsSection({ boardId }: { boardId: string }) {
-  const queryClient = useQueryClient();
-  const { data: settlements = [], isLoading } = useQuery({
-    queryKey: ["leaderboards-settlements", boardId],
-    queryFn: () => listSettlements(boardId, 50),
+  const { projectId } = useAuth();
+  // 结算列表换轨 leaderboards-settlements 资源伴读绑定（固定 limit 50 语义
+  // 在适配器内保真）。
+  const settlementsData = useCollectionData(boardSettlementsResource, {
+    scope: { projectId: projectId ?? undefined, boardId },
   });
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ["leaderboards-settlements", boardId] });
-
-  const voidMutation = useMutation({
-    mutationFn: (period: string) => voidSettlement(boardId, period),
-    onSuccess: () => {
-      toast.success("期已弃奖（settled 期不可 void）");
-      invalidate();
+  const settlements = settlementsData.rows;
+  const isLoading = settlementsData.status === "loading";
+  // 结算命令接线（独立 descriptor）：失效 = descriptor invalidates 声明
+  //（kit leaderboards-settlements 键全 kind——列表 collection 与详情 record
+  // 一并刷新；子视图 kit 化批 legacyKeys 宽桥退役）。裸 descriptor 不采纳
+  // Provider context → 显式全量 scope。注：ok 才失效（kit 语义）；旧页"无论
+  // 成败都刷新"的 onError invalidate 随手动桥退役——失败行走 toast，重试由
+  // 用户发起。toast 单源 onSettled（§12.3）。
+  const voidMutation = useCommand(voidSettlementDescriptor, {
+    scope: { projectId: projectId ?? undefined, boardId },
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Period voided (settled periods cannot be voided)");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
-    onError: () => invalidate(),
   });
-  const rerunMutation = useMutation({
-    mutationFn: (period: string) => rerunSettlement(boardId, period),
-    onSuccess: () => {
-      toast.success("重跑完成（只补发未发放明细）");
-      invalidate();
+  const rerunMutation = useCommand(rerunSettlementDescriptor, {
+    scope: { projectId: projectId ?? undefined, boardId },
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Rerun completed (only re-grants missing payouts)");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
-    onError: () => invalidate(),
   });
 
   if (isLoading) {
-    return <div className="text-sm text-muted-foreground">结算加载中…</div>;
+    return <div className="text-sm text-muted-foreground">Loading settlements…</div>;
   }
   if (settlements.length === 0) {
     return (
       <div className="rounded-md border p-4 text-sm text-muted-foreground">
-        暂无结算记录（配置了奖励规则的榜，期封榜后由 worker 自动结算）
+        No settlements yet (boards with reward rules are settled automatically by the worker after each period is sealed)
       </div>
     );
   }
   return (
     <div className="space-y-2">
-      <h2 className="text-sm font-semibold">结榜发奖</h2>
+      <h2 className="text-sm font-semibold">Settlements</h2>
       <div className="rounded-md border">
         <table className="w-full text-sm">
           <thead>
             <tr className="border-b bg-muted/50 text-left">
-              <th className="p-2">期</th>
-              <th className="p-2">状态</th>
-              <th className="p-2">条目 / 发放</th>
-              <th className="p-2">完成时间</th>
-              <th className="p-2">错误</th>
+              <th className="p-2">Period</th>
+              <th className="p-2">Status</th>
+              <th className="p-2">Entries / Grants</th>
+              <th className="p-2">Completed</th>
+              <th className="p-2">Error</th>
               <th className="p-2" />
             </tr>
           </thead>
@@ -731,9 +834,9 @@ function SettlementsSection({ boardId }: { boardId: string }) {
                 key={s.period}
                 boardId={boardId}
                 settlement={s}
-                onVoid={() => voidMutation.mutate(s.period)}
-                onRerun={() => rerunMutation.mutate(s.period)}
-                busy={voidMutation.isPending || rerunMutation.isPending}
+                onVoid={() => voidMutation.mutate({ boardId, period: s.period })}
+                onRerun={() => rerunMutation.mutate({ boardId, period: s.period })}
+                busy={voidMutation.pending || rerunMutation.pending}
               />
             ))}
           </tbody>
@@ -757,12 +860,19 @@ function SettlementRow({
   busy: boolean;
 }) {
   const [open, setOpen] = useState(false);
+  const { projectId } = useAuth();
   const tz = useUserTimezone();
-  const { data: detail } = useQuery({
-    queryKey: ["leaderboards-settlement-detail", boardId, settlement.period],
-    queryFn: () => getSettlement(boardId, settlement.period),
-    enabled: open,
+  // 结算详情读换轨 useRecord（子视图 kit 化批——反身缺口#2 闭合）：对话框
+  // enabled 门保留（period 是行内参数，非声明键）；void/rerun 的 invalidates
+  // 同资源全 kind 命中展开行（旧页无失效桥，弃奖后 grants 不刷新）。
+  const detailRecord = useRecord(boardSettlementsResource, {
+    id: settlement.period,
+    scope: { projectId: projectId ?? undefined, boardId },
+    query: { enabled: open },
   });
+  // kit 单 T 资源：record 槽与 collection 行共享 T——信封面按声明点方言投影
+  //（kit/leaderboards.ts boardSettlementsResource.record 注释）。
+  const detail = detailRecord.data as LeaderboardSettlementDetail | undefined;
   const statusStyle =
     settlement.status === "settled" ? "default" : settlement.status === "voided" ? "outline" : "secondary";
   return (
@@ -780,19 +890,19 @@ function SettlementRow({
         <td className="p-2">
           <div className="flex gap-1">
             <Button type="button" variant="ghost" size="sm" onClick={() => setOpen(!open)}>
-              {open ? "收起" : "明细"}
+              {open ? "Hide" : "Details"}
             </Button>
             <Button
               type="button" variant="ghost" size="sm" disabled={busy || settlement.status === "settled" || settlement.status === "voided"}
               onClick={onVoid}
             >
-              弃奖
+              Void
             </Button>
             <Button
               type="button" variant="ghost" size="sm" disabled={busy || settlement.status === "voided"}
               onClick={onRerun}
             >
-              重跑
+              Rerun
             </Button>
           </div>
         </td>
@@ -808,8 +918,8 @@ function SettlementRow({
                     <th className="p-1">subject</th>
                     <th className="p-1">asset</th>
                     <th className="p-1">amount</th>
-                    <th className="p-1">状态</th>
-                    <th className="p-1">错误</th>
+                    <th className="p-1">Status</th>
+                    <th className="p-1">Error</th>
                   </tr>
                 </thead>
                 <tbody>

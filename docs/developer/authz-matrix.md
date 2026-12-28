@@ -2,8 +2,8 @@
 
 > **本文件由策略注册表生成（`mise run gen:authz-matrix`），勿手改。**
 >
-> - 声明源：`grpcapi/v1/authz.proto`（vendored 于 `proto/third_party/`，本体在 lynx-go/grpcapi 仓库）的 `method_auth`/`service_auth` 注解 →
->   `cmd/server/internal/runtime.buildMethodPolicies`（`grpcapi.authz.Build` + torchwood 断言；启动期经 `ProvideMethodPolicies` 注入执行点）。
+> - 声明源：`grpcapi/v1/authz.proto`（vendored 于 `proto/third_party/`，本体在 lynxland/grpcapi 仓库）的 `method_auth`/`service_auth` 注解 →
+>   `cmd/server/internal/runtime.buildMethodPolicies`（`grpcapi policy.Build` + legacyProvider 五档规范树 + torchwood 断言；启动期经 `ProvideMethodPolicies` 注入，授权执行走库 authz 拦截器）。
 > - 策略变更后重新生成：`mise run gen:authz-matrix`；漂移由
 >   `cmd/server/internal/runtime/authz_matrix_doc_test.go` 字节级锁定（重渲染 ≠ 磁盘即红）。
 > - 执行器消费同一策略的行为一致性证明见 `cmd/server/internal/runtime/authz_matrix_test.go`
@@ -12,7 +12,7 @@
 >   SERVER admin 会话（admin_roles）或 API key（scope）；PERMISSION admin 会话
 >   专属（permissions），key 一律拒绝；SYSTEM 预留禁用。
 
-方法总数 263：PUBLIC 30 · END_USER 47 · SERVER 156 · PERMISSION 30 · SYSTEM 0。
+方法总数 265：PUBLIC 30 · END_USER 47 · SERVER 158 · PERMISSION 30 · SYSTEM 0。
 
 ## /torchwood.client.v1.AccountService
 
@@ -272,26 +272,19 @@
 
 | 方法 | Access | Admin 角色档 | Key Scope | 档位 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| `/torchwood.server.v1.FunctionsService/CreateDeployment` | SERVER | admin, owner | functions.write | delegated_platform | |
-| `/torchwood.server.v1.FunctionsService/CreateExecution` | SERVER | admin, owner | functions.write | delegated_platform | |
 | `/torchwood.server.v1.FunctionsService/CreateFunction` | SERVER | admin, owner | functions.write | delegated_platform | |
 | `/torchwood.server.v1.FunctionsService/CreateFunctionTrigger` | SERVER | admin, owner | functions.write | delegated_platform | |
-| `/torchwood.server.v1.FunctionsService/DeleteDeployment` | SERVER | admin, owner | functions.write | delegated_platform | |
 | `/torchwood.server.v1.FunctionsService/DeleteFunction` | SERVER | admin, owner | functions.write | delegated_platform | |
 | `/torchwood.server.v1.FunctionsService/DeleteFunctionTrigger` | SERVER | admin, owner | functions.write | delegated_platform | |
-| `/torchwood.server.v1.FunctionsService/GetDeployment` | SERVER | 不限角色 | functions.read | read_only | |
-| `/torchwood.server.v1.FunctionsService/GetExecution` | SERVER | 不限角色 | functions.read | read_only | |
 | `/torchwood.server.v1.FunctionsService/GetFunction` | SERVER | 不限角色 | functions.read | read_only | |
-| `/torchwood.server.v1.FunctionsService/GetVariables` | SERVER | 不限角色 | functions.read | read_only | |
-| `/torchwood.server.v1.FunctionsService/ListDeployments` | SERVER | 不限角色 | functions.read | read_only | |
-| `/torchwood.server.v1.FunctionsService/ListExecutions` | SERVER | 不限角色 | functions.read | read_only | |
+| `/torchwood.server.v1.FunctionsService/GetInvocation` | SERVER | 不限角色 | functions.read | read_only | |
+| `/torchwood.server.v1.FunctionsService/InvokeFunction` | SERVER | admin, owner | functions.write | delegated_platform | |
 | `/torchwood.server.v1.FunctionsService/ListFunctionTriggers` | SERVER | 不限角色 | functions.read | read_only | |
 | `/torchwood.server.v1.FunctionsService/ListFunctions` | SERVER | 不限角色 | functions.read | read_only | |
-| `/torchwood.server.v1.FunctionsService/ListRuntimes` | SERVER | 不限角色 | functions.read | read_only | |
-| `/torchwood.server.v1.FunctionsService/ListSpecifications` | SERVER | 不限角色 | functions.read | read_only | |
+| `/torchwood.server.v1.FunctionsService/ListInvocations` | SERVER | 不限角色 | functions.read | read_only | |
+| `/torchwood.server.v1.FunctionsService/RotateFunctionSecret` | SERVER | admin, owner | functions.write | delegated_platform | |
 | `/torchwood.server.v1.FunctionsService/RotateFunctionTriggerToken` | SERVER | admin, owner | functions.write | delegated_platform | |
 | `/torchwood.server.v1.FunctionsService/SetFunctionScopes` | SERVER | admin, owner | functions.write | delegated_platform | |
-| `/torchwood.server.v1.FunctionsService/SetVariables` | SERVER | admin, owner | functions.write | delegated_platform | |
 | `/torchwood.server.v1.FunctionsService/UpdateFunction` | SERVER | admin, owner | functions.write | delegated_platform | |
 
 ## /torchwood.server.v1.GroupsService
@@ -441,6 +434,20 @@
 | `/torchwood.server.v1.UsersService/ListUsers` | SERVER | 不限角色 | users.read | read_only | |
 | `/torchwood.server.v1.UsersService/UpdateUser` | SERVER | member, admin, owner | users.write | business_write | |
 | `/torchwood.server.v1.UsersService/UpdateUserPassword` | SERVER | member, admin, owner | users.write | business_write | |
+
+## /torchwood.server.v1.WebhooksService
+
+| 方法 | Access | Admin 角色档 | Key Scope | 档位 | 说明 |
+| --- | --- | --- | --- | --- | --- |
+| `/torchwood.server.v1.WebhooksService/CreateWebhook` | SERVER | admin, owner | functions.write | delegated_platform | |
+| `/torchwood.server.v1.WebhooksService/DeleteWebhook` | SERVER | admin, owner | functions.write | delegated_platform | |
+| `/torchwood.server.v1.WebhooksService/GetDelivery` | SERVER | 不限角色 | functions.read | read_only | |
+| `/torchwood.server.v1.WebhooksService/GetWebhook` | SERVER | 不限角色 | functions.read | read_only | |
+| `/torchwood.server.v1.WebhooksService/ListDeliveries` | SERVER | 不限角色 | functions.read | read_only | |
+| `/torchwood.server.v1.WebhooksService/ListWebhooks` | SERVER | 不限角色 | functions.read | read_only | |
+| `/torchwood.server.v1.WebhooksService/RedeliverDelivery` | SERVER | admin, owner | functions.write | delegated_platform | |
+| `/torchwood.server.v1.WebhooksService/RotateWebhookSecret` | SERVER | admin, owner | functions.write | delegated_platform | |
+| `/torchwood.server.v1.WebhooksService/UpdateWebhook` | SERVER | admin, owner | functions.write | delegated_platform | |
 
 ## 附录：威胁模型已知取舍（静态文本）
 

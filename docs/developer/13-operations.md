@@ -2,13 +2,15 @@
 
 面向运维 / 部署负责人：运行形态（五进程）、外部依赖、构建发布、生产配置要点（双账号契约、roles-sig 部署时序、Functions 运行面默认值）、健康检查、规模预警线、备份与升级、运维操作 runbook、多机部署。
 
-> **IMPL-T2-3 迁移注（2026-09-28）**：dispatcher 的执行底座已切换为 fleetly 平台（函数实例 = fleetly Tasks、构建 = fleetly build-from-upload；零 docker.sock、零 docker client），多节点细胞模型（node_id/node_url/routing_mode/容量键/跨节点转发）整体退役（多节点编排归 swarm）。本文中 dispatcher 的 docker.sock 持有方表述、`functions.docker.host` 配置与 §7 多机章节为迁移前形态，按「历史形态」阅读；fleetly 部署形态（端点/机具令牌/网络成员/域名）以 T2-4 割接为准。
+> **Functions v4 迁移注（2026-10-15）**：执行面整体外包（`docs/design/functions-v4.md`）——**dispatcher / packer 进程与 `cmd/dispatcher` / `cmd/packer` 入口已删除**，`mise run build` 产出 server / worker / torchwood 三个二进制；`functions.dispatcher.* / functions.packer.* / functions.image.* / functions.storage.* / functions.docker.* / functions.execution.* / functions.fleetly.*` 配置段全部退役（reserved，残留键被忽略）。函数 = 常驻服务（endpoint target），部署链归 fleetly CLI 或用户自有工具链；webhook 投递新增 `functions.webhooks.*` 配置段、出站 SSRF 守卫新增 `functions.invoke.allow_private_targets`（见 `08-functions.md` §9）。本文以下章节中 dispatcher / packer 进程行、`:9070` / `:9071` 端口、Functions 运行面默认值（池策略/构建信号量）等为 v3 形态，按「历史形态」阅读；现行运行面见 `08-functions.md`。
 
-> 事实源：`cmd/server/main.go`、`cmd/worker/provides.go`、`cmd/dispatcher`、`cmd/packer`、`mise.toml`、`configs/config.yaml.template`、`internal/pkg/config/config.proto`、`internal/infra/health/checks.go`、`docker/local/docker-compose.yml`、`docker/dokploy/`（README / docker-compose.yml / bootstrap-roles.sql）、`.github/workflows/image.yml`。
+> **IMPL-T2-3 迁移注（2026-09-28，历史）**：dispatcher 的执行底座曾切换为 fleetly 平台（函数实例 = fleetly Tasks、构建 = fleetly build-from-upload；零 docker.sock、零 docker client），多节点细胞模型（node_id/node_url/routing_mode/容量键/跨节点转发）退役（多节点编排归 swarm）。fleetly 部署形态（端点/机具令牌/网络成员/域名）以 T2-4 割接为准。
 
-## 1. 运行形态：五进程
+> 事实源：`cmd/server/main.go`、`cmd/worker/provides.go`、`mise.toml`、`configs/config.yaml.template`、`internal/pkg/config/config.proto`、`internal/infra/health/checks.go`、`docker/local/docker-compose.yml`、`docker/dokploy/`（README / docker-compose.yml / bootstrap-roles.sql）、`.github/workflows/image.yml`。
 
-系统由五个独立进程组成：server / worker / dispatcher / packer 四个常驻服务 + torchwood CLI。四个服务端入口启动时经 `godotenv.Load()` 加载部署环境的 `.env`；torchwood CLI **不加载 `.env`**（CLI 常在不可信仓库目录运行，自动加载会被恶意 `.env` 重定向 endpoint/DSN 窃取凭据，`TORCHWOOD_CLI_*` 环境变量需自行 export）。五进程共用同一 config schema（`internal/pkg/config/config.proto`），各自只消费自己的分段：
+## 1. 运行形态：三进程
+
+系统由三个进程组成：server / worker 两个常驻服务 + torchwood CLI（Functions v4：dispatcher / packer 已退役）。服务端入口启动时经 `godotenv.Load()` 加载部署环境的 `.env`；torchwood CLI **不加载 `.env`**（CLI 常在不可信仓库目录运行，自动加载会被恶意 `.env` 重定向 endpoint/DSN 窃取凭据，`TORCHWOOD_CLI_*` 环境变量需自行 export）。server / worker 共用同一 config schema（`internal/pkg/config/config.proto`），各自只消费自己的分段：
 
 | 进程 | 入口 | 职责 | 启动期校验 |
 |------|------|------|-----------|
@@ -83,8 +85,10 @@ mise run dev:worker   # go run ./cmd/worker
 
 ```bash
 mise run build
-# = console:build + go build 五个二进制（server / worker / dispatcher / packer / torchwood）到 ./bin/
-# ldflags 注入 VERSION/COMMIT/DATE（git describe / rev-parse / date），由 GET /v1/server/health/version 暴露
+# = console:build + go build 三个二进制（server / worker / torchwood）到 ./bin/
+# ldflags 注入 VERSION/COMMIT/DATE（git describe / rev-parse / date）到 lynx
+# 框架级 buildinfo 包（v1.20.0 唯一注入目标），由 GET /v1/server/health/version
+# 与 debug /version 共同暴露
 ```
 
 - `console:build` 产物 `console/dist/` 经 `//go:embed` 打进 server 二进制，在 `/console/` 下 serve（SPA fallback + 安全头）。
@@ -94,11 +98,11 @@ mise run build
 ### 3.2 Docker 镜像与 Dokploy
 
 ```bash
-mise run docker:build   # 多阶段 Dockerfile：builder 构 console + 五个二进制，runner 最小运行时
+mise run docker:build   # 多阶段 Dockerfile：builder 构 console + 三个二进制（server / worker / torchwood），runner 最小运行时
 docker run --env-file .env -p 9080:9080 -p 9060:9060 torchwood:<tag>
 ```
 
-本地镜像命名 `torchwood:1.0.0-<git>-<ts>`（git describe + 时间戳）。镜像内置全部五个二进制（`/usr/local/bin/{server,worker,dispatcher,packer,torchwood}`）与 `configs/` 基线，缺省 USER `torchwood`，ENTRYPOINT 为 server。
+本地镜像命名 `torchwood:1.0.0-<git>-<ts>`（git describe + 时间戳）。镜像内置全部三个二进制（`/usr/local/bin/{server,worker,torchwood}`）与 `configs/` 基线，缺省 USER `torchwood`，ENTRYPOINT 为 server。
 
 **Dokploy 一键部署**见 `docker/dokploy/README.md`。单 Compose 栈拓扑：
 
@@ -110,7 +114,7 @@ docker run --env-file .env -p 9080:9080 -p 9060:9060 torchwood:<tag>
 | dispatcher | 常驻 | `user: root` + 挂载 docker.sock（镜像缺省 torchwood 用户读不了宿主 `root:docker` 的 sock，permission denied 会让函数构建必失败）；⚠ sock 等同宿主 root 权限，仅在可信环境启用 |
 | packer | 常驻 | 无状态（git clone + 物化 zip 回传 server），无 sock、无业务依赖 |
 
-应用镜像由 GitHub Actions 预构建推 GHCR（`.github/workflows/image.yml`，部署机仅 pull 不编译，`pull_policy: always`）：main push → `latest` + `sha-<短commit>`；`v*` tag → `vX.Y.Z` / `vX.Y`。回滚 = Environment 里 `TORCHWOOD_IMAGE` 钉到 sha tag 后 Redeploy（迁移只进不退，回滚不回退 schema）。CI 末段部署 job 在镜像推送成功后回调 Dokploy webhook 触发部署（Dokploy 侧需关闭 Auto Deploy、保持 Autodeploy 总闸开启，触发源唯一化避免竞态）。
+应用镜像由 GitHub Actions 预构建推 GHCR（`.github/workflows/image.yml`，部署机仅 pull 不编译，`pull_policy: always`）：main push → `latest` + `sha-<短commit>`；`v*` tag → `vX.Y.Z` / `vX.Y`。回滚 = Environment 里 `TORCHWOOD_IMAGE` 钉到 sha tag 后 Redeploy（迁移只进不退，回滚不回退 schema）。部署为部署机**手动 Redeploy**（CI 只管镜像，不触发部署）；Redeploy 即拉取 latest 新镜像并重跑迁移与启动链。
 
 对外面：HTTP 域名直达 9080（Traefik label 直接声明在 compose，不走 Domains UI；80 自动 301 → https）；gRPC 域名由 Traefik 终结 TLS 后以 **h2c** 转发 9060（gRPC 要求端到端 HTTP/2）。`/v1/server/health/version` 可验证部署到的确切版本。
 
@@ -294,11 +298,11 @@ torchwood admin sync-roles-sig \
 | 端点 | 说明 |
 |------|------|
 | `GET /v1/health`（别名 `/v1/server/health`，ACCESS_PUBLIC） | `{status:"ok"|"unavailable", dependencies:[{name,status,error?}]}`，HTTP 恒 200，状态在 body |
-| `GET /v1/server/health/version` | `{version, commit, date}`（ldflags 注入） |
+| `GET /v1/server/health/version` | `{version, commit, date}`（ldflags 注入 lynx buildinfo 包） |
 | `/healthz/liveness` | 常驻 200 |
 | `/healthz/readiness` | 全健康 200 / 任一失败 503（compose healthcheck 消费） |
 | `grpc.health.v1.Health` | gRPC 侧轮询快照 |
-| debug `GET :6060/healthz`、`GET :6060/version` | 进程存活 + 构建信息（Go/OS/Arch + ldflags 注入的 version/commit/date；`server.debug.addr`） |
+| debug `GET :6060/healthz`、`GET :6060/version` | 进程存活 + 构建信息（Go/OS/Arch + ldflags 注入的 version/commit/date，与 health/version 同源；`server.debug.addr`） |
 | dispatcher `GET :9070/healthz`、packer `GET :9071/healthz` | 各常驻进程存活面（豁免共享密钥，compose healthcheck 消费） |
 
 **Metrics**：server 独立 HTTP（`server.metrics.addr`，默认 `127.0.0.1:9040`），`GET /metrics`。除 runtime 采集器外还有自定义业务指标：realtime Hub / Stream、documentdb 列授权 reconcile 与 schema 漂移对账、projectschema 迁移耗时、规模预警三指标（§5.1）。dispatcher 有独立 `/metrics`（池 / 实例 / 节点 / 容量指标）。
@@ -536,7 +540,7 @@ REVOKE tw_owner, tw_app, tw_system FROM <bootstrap_account>;
 
 ## 7. 多机部署（细胞模型，四期）
 
-设计源：`docs/design/functions-runtimes-and-sources.md` §4（M1-M8）；函数面语义见 `08-functions.md` §15。**细胞模型**：N 节点 ×（dispatcher 进程 + 本机 docker daemon），控制面共享（Redis：实例注册表 / spawn 锁 / 节点注册表 / 容量键；Postgres 元数据），**函数容器生命周期完全本机**——无 overlay 网络，函数容器只与本机 dispatcher 和本机 attach 的 server 回调容器通信。
+设计源：`docs/design/functions-runtimes-and-sources.md` §4（M1-M8）；函数面语义见 `08-functions.md` §5（触发器）。**细胞模型**：N 节点 ×（dispatcher 进程 + 本机 docker daemon），控制面共享（Redis：实例注册表 / spawn 锁 / 节点注册表 / 容量键；Postgres 元数据），**函数容器生命周期完全本机**——无 overlay 网络，函数容器只与本机 dispatcher 和本机 attach 的 server 回调容器通信。
 
 ### 7.1 拓扑与每节点一份 compose
 

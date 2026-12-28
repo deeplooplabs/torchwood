@@ -8,10 +8,12 @@ import (
 	"sync"
 	"time"
 
-	"github.com/lynx-go/lynx"
+	"github.com/lynxland/lynx"
 	"github.com/redis/go-redis/v9"
 	appfunctions "github.com/torchwoodcloud/torchwood/internal/app/functions"
+	appwebhooks "github.com/torchwoodcloud/torchwood/internal/app/webhooks"
 	domainshared "github.com/torchwoodcloud/torchwood/internal/domain/shared"
+	domainwebhooks "github.com/torchwoodcloud/torchwood/internal/domain/webhooks"
 	"github.com/torchwoodcloud/torchwood/internal/infra/clients"
 )
 
@@ -26,17 +28,13 @@ const dequeuePollInterval = time.Second
 const maxProcessAttempts = 3
 
 // orphanRecoverInterval 是孤儿恢复的周期（P0.5：从「启动跑一次」升级为
-// 周期任务）。扫描范围 queued/building/running，staleAfter 按行内
-// timeout_seconds + 120s 宽限判定（NULL 回退 1h）。
+// 周期任务）。扫描范围 queued/running，staleAfter 按行内
+// timeout_seconds + 120s 宽限判定（迁移 000029 起列 NOT NULL，无 NULL 回退）。
 const orphanRecoverInterval = time.Minute
 
 // orphanRecoverTimeout 是单轮孤儿恢复的预算上限（有界批量标 failed；
 // WithoutCancel 使停机不腰斩在途轮次）。
 const orphanRecoverTimeout = 30 * time.Second
-
-// orphanStaleFallback 是 timeout_seconds 为 NULL 的存量行的回退口径
-// （v1 兼容；P0.5 起新行均带快照）。
-const orphanStaleFallback = time.Hour
 
 // pruneInterval 是执行记录保留策略的周期清理间隔（P0.5：同步热路径的
 // Prune 调用移除后，由本 ticker 低频驱动；失败仅记日志）。
@@ -59,13 +57,37 @@ const cronClaimBudget = 100
 // WithoutCancel 使停机不腰斩在途轮次）。
 const cronDispatchTimeout = 50 * time.Second
 
+// ——Webhooks 一等公民（functions-v4.md §6，D5）——
+
+// webhookIndexRefreshInterval 是订阅匹配器快照的刷新周期（与函数事件
+// 触发器同档 15s；创建/启停到生效的传播窗口 = 本值 + 扫描时长）。
+const webhookIndexRefreshInterval = 15 * time.Second
+
+// webhookScanInterval 是到期投递扫描的周期（ClaimDue CAS，每分钟；与
+// cronScanInterval 同档）。
+const webhookScanInterval = time.Minute
+
+// webhookScanBudget 是单轮到期投递领取的全局预算（跨项目扣减，轮转游标
+// 模式；投递风暴由梯度退避 + 本预算双兜底）。
+const webhookScanBudget = 100
+
+// webhookScanTimeout 是单轮到期扫描的预算上限（短于 webhookScanInterval；
+// WithoutCancel 使停机不腰斩在途轮次）。
+const webhookScanTimeout = 50 * time.Second
+
+// webhookPruneInterval 是终态投递行保留清理的周期（低频；失败仅记日志）。
+const webhookPruneInterval = 10 * time.Minute
+
+// webhookPruneTimeout 是单轮清理的预算上限。
+const webhookPruneTimeout = 5 * time.Minute
+
 // ackTimeout 是 Ack 在消费 ctx 之外的独立超时：优雅关停窗口内消费 ctx 已
 // 取消，XACK 仍须完成（否则已执行成功的任务重启后被重复消费），故用
 // context.WithoutCancel 派生（对齐 internal/app/storage unlockCompleteTimeout
 // 样板与 infra/queue 坏消息 ack 的 5s 独立超时先例）。
 const ackTimeout = 5 * time.Second
 
-// Worker 消费函数异步执行队列（torchwood:queue:functions-executions）。
+// Worker 消费函数异步调用队列（torchwood:queue:functions-invocations，v4 改名）。
 type Worker struct {
 	functions *appfunctions.Functions
 	queue     domainshared.Queue
@@ -74,11 +96,19 @@ type Worker struct {
 	// events 是数据库事件触发器消费组（v3 切片 D；nil = 未装配——最小
 	// 测试构造 NewWorker 不带事件消费）。
 	events *eventTriggerConsumer
+	// webhookEvents 是 Webhooks 订阅消费组（v4 §6，D5；nil = 未装配）。
+	webhookEvents *webhookEventConsumer
+	// webhookScheduler 是到期投递调度端口（v4 §6，D5；nil = 未装配——
+	// dispatch/prune loop 由此判空）。
+	webhookScheduler domainwebhooks.DeliveryScheduler
 
-	// 三个内部周期 loop（孤儿恢复/保留清理/cron 调度）走统一骨架。
-	recoverLoop *Periodic
-	pruneLoop   *Periodic
-	cronLoop    *Periodic
+	// 内部周期 loop（孤儿恢复/保留清理/cron 调度/webhook 到期扫描与清理）
+	// 走统一骨架。
+	recoverLoop    *Periodic
+	pruneLoop      *Periodic
+	cronLoop       *Periodic
+	webhookLoop    *Periodic
+	webhookPruneLp *Periodic
 
 	mu     sync.Mutex
 	cancel context.CancelFunc
@@ -112,6 +142,23 @@ func NewWorkerWithEventTriggers(functions *appfunctions.Functions, queue domains
 	return w
 }
 
+// NewWorkerWithWebhooks 是 Wire 装配入口（v4 §6，D5）：在
+// NewWorkerWithEventTriggers 之上注入 Webhooks 面——事件消费组（torchwood:
+// events 的 webhooks 组 + 停机补投 + 15s 订阅快照）、到期投递扫描 loop
+// （1min，ClaimDue CAS → HTTPNotifier）、终态投递行保留清理 loop。svc 为
+// nil 时 Webhooks 面整体不装配（测试侧兼容）。
+func NewWorkerWithWebhooks(functions *appfunctions.Functions, queue domainshared.Queue, logger *slog.Logger, rdb *redis.Client, db *clients.Database, svc *appwebhooks.Service) *Worker {
+	w := NewWorkerWithEventTriggers(functions, queue, logger, rdb, db)
+	if svc == nil {
+		return w
+	}
+	w.webhookEvents = newWebhookEventConsumer(svc, rdb, db, logger)
+	w.webhookScheduler = svc
+	w.webhookLoop = NewPeriodic("webhook-dispatch", webhookScanInterval, webhookScanTimeout, w.webhookDispatchOnce, logger).RunAtStart()
+	w.webhookPruneLp = NewPeriodic("webhook-prune", webhookPruneInterval, webhookPruneTimeout, w.webhookPruneOnce, logger)
+	return w
+}
+
 func (w *Worker) Name() string { return "functions-worker" }
 
 func (w *Worker) Init(ctx lynx.AppContext) error {
@@ -125,7 +172,7 @@ func (w *Worker) Start(ctx context.Context) error {
 	w.mu.Unlock()
 
 	// 孤儿恢复（P0.5 周期任务）：启动即跑一轮，随后每分钟对账——
-	// queued/building/running 超 staleAfter 判 failed（兜底 Redis 重启丢
+	// queued/running 超 staleAfter 判 failed（兜底 Redis 重启丢
 	// 任务、server/worker 崩溃孤儿；含 v1 既有洞：同步快路径崩溃留 queued
 	// 永不入队）。全局预算 recoverOrphanBatch + 轮转游标由 app 层持有。
 	w.wg.Go(func() { _ = w.recoverLoop.Start(runCtx) })
@@ -136,11 +183,26 @@ func (w *Worker) Start(ctx context.Context) error {
 	// cron 触发器调度循环（P1）：每分钟领取到期触发并入队异步执行。
 	w.wg.Go(func() { _ = w.cronLoop.Start(runCtx) })
 
+	// Webhooks 到期投递扫描（v4 §6，D5）：启动即跑一轮（Redeliver 重置的
+	// 立即到期行与 pending 存量在首轮扫描即收敛）；单轮失败仅记日志。
+	if w.webhookLoop != nil {
+		w.wg.Go(func() { _ = w.webhookLoop.Start(runCtx) })
+	}
+	if w.webhookPruneLp != nil {
+		w.wg.Go(func() { _ = w.webhookPruneLp.Start(runCtx) })
+	}
+
 	// 数据库事件触发器消费循环（v3 切片 D，§4.2/D12）：functions-triggers
 	// 消费组 + 订阅匹配器快照 + 停机补投。关停随 runCtx 取消优雅退出
-	// （XREADGROUP Block 1s 内返回，对齐 consume 的退出延迟）。
+	//（XREADGROUP Block 1s 内返回，对齐 consume 的退出延迟）。
 	if w.events != nil {
 		w.wg.Go(func() { w.eventLoop(runCtx) })
+	}
+
+	// Webhooks 订阅消费循环（v4 §6，D5）：webhooks 消费组 + 订阅快照 +
+	// 停机补投；建行即幂等，实际投递由到期扫描 loop 执行。
+	if w.webhookEvents != nil {
+		w.wg.Go(func() { w.webhookEventLoop(runCtx) })
 	}
 
 	for i := 0; i < w.workers; i++ {
@@ -158,7 +220,7 @@ func (w *Worker) Start(ctx context.Context) error {
 
 // recoverOnce 单轮孤儿恢复（预算 ctx 由骨架派生）。
 func (w *Worker) recoverOnce(ctx context.Context) error {
-	recovered, err := w.functions.RecoverOrphanExecutions(ctx, orphanStaleFallback)
+	recovered, err := w.functions.RecoverOrphanInvocations(ctx)
 	if err != nil {
 		return err
 	}
@@ -168,14 +230,14 @@ func (w *Worker) recoverOnce(ctx context.Context) error {
 	return nil
 }
 
-// pruneOnce 单轮执行记录保留清理（预算 ctx 由骨架派生）。
+// pruneOnce 单轮调用记录保留清理（预算 ctx 由骨架派生）。
 func (w *Worker) pruneOnce(ctx context.Context) error {
-	pruned, err := w.functions.PruneOldExecutions(ctx)
+	pruned, err := w.functions.PruneOldInvocations(ctx)
 	if err != nil {
 		return err
 	}
 	if pruned > 0 {
-		w.logger.Info("pruned old executions", "functions", pruned)
+		w.logger.Info("pruned old invocations", "functions", pruned)
 	}
 	return nil
 }
@@ -202,6 +264,46 @@ func (w *Worker) eventLoop(ctx context.Context) {
 	}
 }
 
+// webhookDispatchOnce 单轮到期投递扫描（v4 §6，D5；DeliveryScheduler 端口
+// 消费——领取/CAS/梯度推进语义见 app/webhooks）。
+func (w *Worker) webhookDispatchOnce(ctx context.Context) error {
+	svc := w.webhookScheduler
+	if svc == nil {
+		return nil
+	}
+	n, err := svc.RunDueDeliveries(ctx, time.Now(), webhookScanBudget)
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		w.logger.Info("webhook deliveries attempted", "count", n)
+	}
+	return nil
+}
+
+// webhookPruneOnce 单轮终态投递行保留清理。
+func (w *Worker) webhookPruneOnce(ctx context.Context) error {
+	svc := w.webhookScheduler
+	if svc == nil {
+		return nil
+	}
+	pruned, err := svc.PruneOldDeliveries(ctx, webhookScanBudget)
+	if err != nil {
+		return err
+	}
+	if pruned > 0 {
+		w.logger.Info("pruned old webhook deliveries", "count", pruned)
+	}
+	return nil
+}
+
+// webhookEventLoop Webhooks 订阅消费（v4 §6，D5）：阻塞至 ctx 取消。
+func (w *Worker) webhookEventLoop(ctx context.Context) {
+	if err := w.webhookEvents.Run(ctx); err != nil && ctx.Err() == nil {
+		w.logger.Error("webhook consumer stopped with error", "error", err)
+	}
+}
+
 func (w *Worker) Stop(ctx context.Context) error {
 	w.mu.Lock()
 	cancel := w.cancel
@@ -225,7 +327,7 @@ func (w *Worker) Stop(ctx context.Context) error {
 
 func (w *Worker) consume(ctx context.Context) {
 	for {
-		payload, ack, err := w.queue.Dequeue(ctx, domainshared.QueueFunctionsExecutions, dequeuePollInterval)
+		payload, ack, err := w.queue.Dequeue(ctx, domainshared.QueueFunctionsInvocations, dequeuePollInterval)
 		if err != nil {
 			if ctx.Err() != nil {
 				return
@@ -238,9 +340,9 @@ func (w *Worker) consume(ctx context.Context) {
 			continue
 		}
 		ackDone := func() {
-			w.ackMessage(ctx, domainshared.QueueFunctionsExecutions, ack)
+			w.ackMessage(ctx, domainshared.QueueFunctionsInvocations, ack)
 		}
-		if err := w.functions.ProcessExecutionPayload(ctx, payload); err != nil {
+		if err := w.functions.ProcessInvocationPayload(ctx, payload); err != nil {
 			if ctx.Err() != nil {
 				return
 			}
@@ -249,10 +351,10 @@ func (w *Worker) consume(ctx context.Context) {
 				ackDone()
 				continue
 			}
-			w.logger.Error("process execution failed", "error", err)
+			w.logger.Error("process invocation failed", "error", err)
 			// 瞬时失败重抛回队，最多 maxProcessAttempts 次；超限兜底标 failed。
 			if next, ok := requeue(payload); ok {
-				if qerr := w.queue.Enqueue(ctx, domainshared.QueueFunctionsExecutions, next); qerr != nil {
+				if qerr := w.queue.Enqueue(ctx, domainshared.QueueFunctionsInvocations, next); qerr != nil {
 					// Enqueue 失败**不 Ack**：消息留在 PEL，由 Dequeue 的
 					// XAUTOCLAIM（claimMinIdle 窗口后）重投。此处 Ack 掉会把
 					// 任务从 Stream/PEL 双双抹掉——蒸发后只剩孤儿恢复兜底标
@@ -295,7 +397,7 @@ func (w *Worker) ackMessage(ctx context.Context, queue, ack string) {
 func requeue(payload []byte) (next []byte, ok bool) {
 	var m retryMessage
 	if err := json.Unmarshal(payload, &m); err != nil {
-		// 防御分支：consume 仅对 ProcessExecutionPayload 解析成功的 payload
+		// 防御分支：consume 仅对 ProcessInvocationPayload 解析成功的 payload
 		// 调用本函数，正常不可达；视为超限避免坏消息无限重试。
 		return nil, false
 	}
@@ -311,24 +413,26 @@ func requeue(payload []byte) (next []byte, ok bool) {
 }
 
 // retryMessage 是 worker 侧解析队列 payload 的完整字段集合（与 functions 包
-// queueMessage 的 json 字段名一致，JSON 往返无损：execution_id/function_id/
-// project_id/data/attempt；用于 requeue 重抛与 failPayload 兜底标记 failed）。
+// queueMessage 的 json 字段名一致，JSON 往返无损：invocation_id/function_id/
+// project_id/data/attempt；用于 requeue 重抛与 failPayload 兜底标记 failed。
+// v4 起字段名 invocation_id（旧 execution_id 随改名退役，队列消息内部验证期
+// 无兼容负担））。
 type retryMessage struct {
-	ExecutionID string `json:"execution_id"`
-	FunctionID  string `json:"function_id"`
-	ProjectID   string `json:"project_id"`
-	Data        string `json:"data,omitempty"`
-	Attempt     int    `json:"attempt,omitempty"`
+	InvocationID string `json:"invocation_id"`
+	FunctionID   string `json:"function_id"`
+	ProjectID    string `json:"project_id"`
+	Data         string `json:"data,omitempty"`
+	Attempt      int    `json:"attempt,omitempty"`
 }
 
 // failPayload 解析 payload 并兜底标记执行失败（best-effort）。
 func (w *Worker) failPayload(ctx context.Context, payload []byte, reason string) {
 	var m retryMessage
-	if err := json.Unmarshal(payload, &m); err != nil || m.ExecutionID == "" {
+	if err := json.Unmarshal(payload, &m); err != nil || m.InvocationID == "" {
 		w.logger.Error("cannot parse payload to mark failed", "error", err, "payload", string(payload))
 		return
 	}
-	if err := w.functions.MarkExecutionFailed(ctx, m.ProjectID, m.FunctionID, m.ExecutionID, reason); err != nil {
-		w.logger.Error("mark execution failed", "execution_id", m.ExecutionID, "error", err)
+	if err := w.functions.MarkInvocationFailed(ctx, m.ProjectID, m.FunctionID, m.InvocationID, reason); err != nil {
+		w.logger.Error("mark invocation failed", "invocation_id", m.InvocationID, "error", err)
 	}
 }

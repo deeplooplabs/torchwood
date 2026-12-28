@@ -2,10 +2,11 @@ package main
 
 import (
 	"errors"
+	"log/slog"
 
 	"github.com/google/wire"
-	"github.com/lynx-go/lynx"
-	"github.com/lynx-go/lynx/boot"
+	"github.com/lynxland/lynx"
+	"github.com/lynxland/lynx/boot"
 	appanalytics "github.com/torchwoodcloud/torchwood/internal/app/analytics"
 	"github.com/torchwoodcloud/torchwood/internal/app/assets"
 	appbilling "github.com/torchwoodcloud/torchwood/internal/app/billing"
@@ -14,11 +15,13 @@ import (
 	apppayments "github.com/torchwoodcloud/torchwood/internal/app/payments"
 	appstorage "github.com/torchwoodcloud/torchwood/internal/app/storage"
 	"github.com/torchwoodcloud/torchwood/internal/app/subscriptions"
+	appwebhooks "github.com/torchwoodcloud/torchwood/internal/app/webhooks"
 	domainanalytics "github.com/torchwoodcloud/torchwood/internal/domain/analytics"
 	"github.com/torchwoodcloud/torchwood/internal/domain/databases"
 	domainfunctions "github.com/torchwoodcloud/torchwood/internal/domain/functions"
 	domainpayments "github.com/torchwoodcloud/torchwood/internal/domain/payments"
 	domainstorage "github.com/torchwoodcloud/torchwood/internal/domain/storage"
+	domainwebhooks "github.com/torchwoodcloud/torchwood/internal/domain/webhooks"
 	infrabilling "github.com/torchwoodcloud/torchwood/internal/infra/billing"
 	"github.com/torchwoodcloud/torchwood/internal/infra/bun/bunrepo"
 	"github.com/torchwoodcloud/torchwood/internal/infra/clients"
@@ -28,6 +31,7 @@ import (
 	infraqueue "github.com/torchwoodcloud/torchwood/internal/infra/queue"
 	"github.com/torchwoodcloud/torchwood/internal/infra/realtime"
 	infrastorage "github.com/torchwoodcloud/torchwood/internal/infra/storage"
+	infrawebhooks "github.com/torchwoodcloud/torchwood/internal/infra/webhooks"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/bootkit"
 	config "github.com/torchwoodcloud/torchwood/internal/pkg/config"
 	"github.com/torchwoodcloud/torchwood/pkg/uow"
@@ -41,8 +45,11 @@ import (
 var ProviderSet = wire.NewSet(
 	boot.New,
 
-	appfunctions.ProvideSemaphores,
-	appfunctions.NewFunctionsWithUsage,
+	appfunctions.NewFunctions,
+	// Webhooks 一等公民（v4 §6，D5）：CRUD + 投递引擎聚合（worker 消费
+	// DeliveryScheduler 端口 + 事件入口；Bind 与具体类型 provider 同集）。
+	appwebhooks.NewService,
+	wire.Bind(new(domainwebhooks.DeliveryScheduler), new(*appwebhooks.Service)),
 	apppayments.NewPayments,
 	assets.NewAssets,
 	leaderboards.NewLeaderboards,
@@ -64,6 +71,7 @@ var ProviderSet = wire.NewSet(
 	NewGrantsReconcileHook,
 	NewScaleMetricsHook,
 	NewSchemaReconcileHook,
+	newOutboxWorkerService,
 	NewAppConfig,
 	NewComponents,
 	workerpkg.ProviderSet,
@@ -76,21 +84,18 @@ var ProviderSet = wire.NewSet(
 	clients.NewRedis,
 	wire.Bind(new(uow.Runner), new(*clients.Database)),
 	wire.Bind(new(uow.Isolator), new(*clients.Database)),
-	// P0 执行身份：worker 的 ProcessExecution 与 server 同步路径共用
+	// P0 执行身份：worker 的 ProcessInvocation 与 server 同步路径共用
 	// Redis 执行 token 服务（铸造/主动吊销）。实现在 infra/functions——
 	// worker 依赖图禁入 infra/auth（import guard）。
 	infrafunctions.NewRedisExecutionTokenService,
 	wire.Bind(new(domainfunctions.ExecutionTokenService), new(*infrafunctions.RedisExecutionTokenService)),
-	// 在途重建跨进程去重（镜像缺失自动重建缺陷 B）：worker 的异步执行错误
-	// 路径同样触发重建，与 server 多副本并发时经 Redis SETNX 收敛为一次
-	// （app 端口在组合根 Bind；具体类型 provider 不进桶包，同
-	// NewRedisExecutionTokenService 模式）。
-	infrafunctions.NewRedisRebuildDedup,
-	wire.Bind(new(appfunctions.RebuildDedup), new(*infrafunctions.RedisRebuildDedup)),
 	bunrepo.NewProjectRepository,
 	bunrepo.NewFunctionRepository,
 	// P1 触发器模块：cron 调度循环经 Functions 聚合领取到期触发器。
 	bunrepo.NewFunctionTriggerRepository,
+	// Webhooks 一等公民（v4 §6，D5）：订阅 + 投递行仓储（迁移 000027）。
+	bunrepo.NewWebhookRepository,
+	bunrepo.NewWebhookDeliveryRepository,
 	bunrepo.NewBucketRepository,
 	bunrepo.NewFileRepository,
 	bunrepo.NewPaymentOrderRepository,
@@ -121,17 +126,20 @@ var ProviderSet = wire.NewSet(
 	wire.Bind(new(domainstorage.BucketRepository), new(*bunrepo.BucketRepository)),
 	wire.Bind(new(domainstorage.FileRepository), new(*bunrepo.FileRepository)),
 	infraevents.ProviderSet,
-	// 唯一执行器（v1 docker 执行器已移除）：经 dispatcher 分发，
-	// worker 零 docker.sock 依赖。
-	infrafunctions.NewDispatcherExecutor,
-	wire.Bind(new(domainfunctions.Executor), new(*infrafunctions.DispatcherExecutor)),
-	// 部署代码包持久层（zip 持久桶）：worker 异步执行错误路径同样触发
-	// 镜像缺失重建，需要从持久层拉回（ObjectStore 来自 infrastorage 集）。
-	infrafunctions.NewBucketZipStore,
+	// v4 RPC 轴调用出口（Invoker 端口）：worker 的异步调用（队列领取）与
+	// server 同步路径同一实现（守卫 client + functions.invoke 配置）。
+	infrafunctions.NewInvoker,
+	wire.Bind(new(domainfunctions.Invoker), new(*infrafunctions.HTTPInvoker)),
+	// P2 客户端调用面：每用户限频端口（worker 装配消费 ClientInvoke 用例
+	// 之外的构造依赖；消费路径本身不经 worker）。
+	infrafunctions.NewClientQuotaLimiter,
+	wire.Bind(new(domainfunctions.ClientQuotaLimiter), new(*infrafunctions.ClientQuotaLimiter)),
 	infrapayments.ProviderSet,
 	infrabilling.ProviderSet,
 	infraqueue.ProviderSet,
 	infrastorage.ProviderSet,
+	// Webhooks 投递出口（v4 §6，D5）：守卫 client + HTTPNotifier。
+	infrawebhooks.ProviderSet,
 	realtime.NewStreamTransport,
 )
 
@@ -162,11 +170,6 @@ func NewAppConfig(app lynx.App) (*config.AppConfig, error) {
 	if err := bootkit.ValidateAppConfig(app.Logger(), &c); err != nil {
 		return nil, err
 	}
-	// v1 docker 执行器已移除：函数执行统一经 dispatcher 分发，
-	// 分发通路缺失直接拒绝启动（不留到首次执行）。
-	if err := bootkit.ValidateFunctionsDispatchConfig(&c); err != nil {
-		return nil, err
-	}
 	if c.GetData().GetDatabase().GetSource() == "" {
 		return nil, errors.New("data.database.source must be set (env TORCHWOOD_DATA_DATABASE_SOURCE)")
 	}
@@ -183,7 +186,13 @@ func NewAppConfig(app lynx.App) (*config.AppConfig, error) {
 	return &c, nil
 }
 
-func NewComponents(worker *workerpkg.Worker, cleaner *workerpkg.ChunkCleaner, trimmer *workerpkg.StreamTrimmer, outbox *workerpkg.OutboxWorkerService, paymentCloser *workerpkg.PaymentCloser, assetExpirer *workerpkg.AssetExpirer, subscriptionBiller *workerpkg.SubscriptionBiller, usageRollup *workerpkg.UsageRollupWorker, leaderboardsCleaner *workerpkg.LeaderboardsCleaner, leaderboardsSettler *workerpkg.LeaderboardsSettler, analyticsRollup *workerpkg.AnalyticsRollupWorker, analyticsMaintenance *workerpkg.AnalyticsMaintenanceWorker) []lynx.Service {
+// newOutboxWorkerService 把 outbox 领取端口包成 lynx actor（壳样板收敛于
+// bootkit.RunnerService，与 cmd/server 的 realtime-subscriber 同款）。
+func newOutboxWorkerService(w *infraevents.OutboxWorker, logger *slog.Logger) *bootkit.RunnerService {
+	return bootkit.NewRunnerService("outbox-worker", w, logger)
+}
+
+func NewComponents(worker *workerpkg.Worker, cleaner *workerpkg.ChunkCleaner, trimmer *workerpkg.StreamTrimmer, outbox *bootkit.RunnerService, paymentCloser *workerpkg.PaymentCloser, assetExpirer *workerpkg.AssetExpirer, subscriptionBiller *workerpkg.SubscriptionBiller, usageRollup *workerpkg.UsageRollupWorker, leaderboardsCleaner *workerpkg.LeaderboardsCleaner, leaderboardsSettler *workerpkg.LeaderboardsSettler, analyticsRollup *workerpkg.AnalyticsRollupWorker, analyticsMaintenance *workerpkg.AnalyticsMaintenanceWorker) []lynx.Service {
 	return []lynx.Service{worker, cleaner, trimmer, outbox, paymentCloser, assetExpirer, subscriptionBiller, usageRollup, leaderboardsCleaner, leaderboardsSettler, analyticsRollup, analyticsMaintenance}
 }
 

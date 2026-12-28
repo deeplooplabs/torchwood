@@ -34,6 +34,8 @@ var ProviderSet = wire.NewSet(
 	servergrpc.NewGroupsService,
 	servergrpc.NewDatabasesService,
 	servergrpc.NewFunctionsService,
+	// Webhooks 一等公民（functions-v4.md §6，D5）：订阅 CRUD + 投递浏览面。
+	servergrpc.NewWebhooksService,
 	servergrpc.NewPaymentsService,
 	servergrpc.NewAssetsService,
 	servergrpc.NewSubscriptionsService,
@@ -51,7 +53,6 @@ var ProviderSet = wire.NewSet(
 	servergrpc.NewRuntimeVarsService,
 	serverhttp.NewFileHandler,
 	serverhttp.NewOAuthHandler,
-	serverhttp.NewFunctionsHandler,
 	serverhttp.NewPaymentsHandler,
 	// P1 触发器模块：/f/{project_id}/{trigger_token} 公开入口。
 	serverhttp.NewFunctionTriggersHandler,

@@ -1,20 +1,19 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  invalidateAfterCommand,
+  useCollection,
+  useCollectionData,
+  useCommand,
+  useRecord,
+} from "@lynxland/uikit-core";
 import { toast } from "sonner";
+import type { LegacyColumnDef } from "@tanstack/react-table/legacy";
 import { Plus, Download, UploadCloud, Link2, Copy } from "lucide-react";
 import {
-  listBuckets,
-  getBucket,
-  createBucket,
-  updateBucket,
   deleteBucket,
-  listFiles,
-  getFile,
-  uploadFile,
-  updateFile,
   createFileToken,
-  getStorageUsage,
   deleteFile,
   downloadFile,
   previewFile,
@@ -24,11 +23,25 @@ import {
   type Bucket,
   type FileItem,
 } from "@/api/storage";
+import {
+  bucketsResource,
+  bucketsSearch,
+  createBucketCommand,
+  updateBucketCommand,
+  removeBucketCommand,
+  filesResource,
+  storageUsageResource,
+  uploadFileDescriptor,
+  removeFileDescriptor,
+  renameFileDescriptor,
+} from "@/kit/storage";
+import { describeApiError } from "@/kit/errors";
 import { ChunkedUploader } from "@/routes/storage/chunked-uploader";
 import { useAuth } from "@/hooks/useAuth";
 import { useAdminRole, canWrite } from "@/hooks/useAdminRole";
 import { useUserTimezone } from "@/hooks/useTimezone";
 import { formatDateTime } from "@/lib/datetime";
+import { PageHeader } from "@/components/PageHeader";
 import { ResourceListPage } from "@/components/list/ResourceListPage";
 import { useServerPaging } from "@/hooks/useServerPaging";
 import { Button } from "@/components/ui/button";
@@ -48,6 +61,10 @@ import {
   RowDeleteButton,
   DeleteButton,
 } from "@/components/resource/shared";
+import { DataTable } from "@/components/kit/query/data-table";
+import { KeysetPagination } from "@/components/kit/query/keyset-pagination";
+import { PAGE_SIZE_OPTIONS } from "@/api/pagination";
+import { ListPage as KitListPage } from "@/components/kit/query/list-page";
 import {
   Dialog,
   DialogContent,
@@ -58,27 +75,30 @@ import {
 } from "@/components/ui/dialog";
 
 // 工厂：时区来自管理员偏好（hook 无法在模块级使用），由列表页传入。
-const bucketColumns = (tz: string): ColumnDef<Bucket>[] => [
+const bucketColumns = (tz: string): LegacyColumnDef<Bucket, unknown>[] => [
   {
-    key: "id",
+    id: "id",
     header: "ID",
-    className: "font-mono text-xs max-w-[140px] truncate",
-    cell: (b) => b.id,
-  },
-  {
-    key: "name",
-    header: "名称",
-    cell: (b) => (
-      <span className="inline-flex items-center gap-2">
-        {b.name}
-        {b.public && <Badge variant="secondary">公开</Badge>}
+    cell: ({ row }) => (
+      <span className="inline-block max-w-[140px] truncate font-mono text-xs">
+        {row.original.id}
       </span>
     ),
   },
   {
-    key: "created",
-    header: "创建时间",
-    cell: (b) => formatDateTime(b.created_at, tz),
+    id: "name",
+    header: "Name",
+    cell: ({ row }) => (
+      <span className="inline-flex items-center gap-2">
+        {row.original.name}
+        {row.original.public && <Badge variant="secondary">Public</Badge>}
+      </span>
+    ),
+  },
+  {
+    id: "created",
+    header: "Created",
+    cell: ({ row }) => formatDateTime(row.original.created_at, tz),
   },
 ];
 
@@ -106,153 +126,213 @@ function UsageStatCard({
 }
 
 export function StorageListPage() {
-  const { projectId } = useAuth();
   const { role } = useAdminRole();
   const tz = useUserTimezone();
-  const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [search, setSearch] = useState("");
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const writeable = canWrite(role);
 
-  const paging = useServerPaging();
-  const { data, isLoading } = useQuery({
-    queryKey: ["buckets", projectId, paging.pageSize, paging.pageToken],
-    queryFn: () => listBuckets({ pageSize: paging.pageSize, pageToken: paging.pageToken }),
-    enabled: !!projectId,
-    placeholderData: (prev) => prev,
+  // 列表 fleet 化（§12.9-2）：游标/页大小进 URL（分页栈 = 浏览器历史）；
+  // 页内当前页搜索保持本地态（旧页语义）。
+  // scope/enabled 不再逐处传（§12.10-③）：资源声明了 projectId，Provider 单源 + 未就绪自动停用。
+  const list = useCollection(bucketsResource, {
+    from: "/console/storage",
+    search: bucketsSearch,
   });
-  const buckets = data?.rows ?? [];
 
-  const remove = useMutation({
-    mutationFn: (id: string) => deleteBucket(id),
-    onSuccess: () => {
-      toast.success("Bucket 已删除");
-      queryClient.invalidateQueries({ queryKey: ["buckets", projectId] });
+  // 行删除命令接线（§12.3）：remove 挂桶资源——kit 键由 useCommand 自动失效
+  //（删除连带用量统计：invalidates 显式带 storage-usage，legacy 前缀桥退役）。
+  // toast 单源 onSettled。
+  const remove = useCommand(removeBucketCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Bucket deleted");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const getSearchText = useCallback((b: Bucket) => `${b.id} ${b.name}`, []);
+  const getSearchText = useCallback(
+    (b: Bucket) => `${b.id} ${b.name}`.toLowerCase(),
+    []
+  );
+  const shown =
+    search === ""
+      ? list.rows
+      : list.rows.filter((b) => getSearchText(b).includes(search.toLowerCase()));
+  // 搜索过滤的句柄视图（页面投影——四态/分页以服务端句柄为准，表体吃过滤行）
+  const shownList = useMemo(() => ({ ...list, rows: shown }), [list, shown]);
 
-  const handleBulkDelete = async (selected: Bucket[], clear: () => void) => {
+  const toggleRow = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAll = (visibleIds: string[]) =>
+    setSelectedIds((prev) =>
+      new Set(visibleIds.length > 0 && visibleIds.every((id) => prev.has(id)) ? [] : visibleIds)
+    );
+  const selectedBuckets = list.rows.filter((b) => selectedIds.has(b.id));
+
+  const handleBulkDelete = async () => {
     setBulkDeleting(true);
     try {
       // 单条失败由页面汇总展示，跳过全局 toast 避免刷屏（R11-P2-8）。
       const results = await Promise.allSettled(
-        selected.map((b) => deleteBucket(b.id, { __skipToast: true }))
+        selectedBuckets.map((b) => deleteBucket(b.id, { __skipToast: true }))
       );
       const failed = results.filter((r) => r.status === "rejected").length;
       const succeeded = results.length - failed;
       if (failed > 0) {
-        toast.error(`删除完成：成功 ${succeeded} 个，失败 ${failed} 个`);
+        toast.error(`Deletion complete: ${succeeded} succeeded, ${failed} failed`);
       } else {
-        toast.success(`已删除 ${selected.length} 个 Bucket`);
+        toast.success(`Deleted ${selectedBuckets.length} buckets`);
       }
-      queryClient.invalidateQueries({ queryKey: ["buckets", projectId] });
-      clear();
+      list.refetch();
+      setSelectedIds(new Set());
     } finally {
       setBulkDeleting(false);
     }
   };
 
-  return (
-    <ResourceListPage
-      title="Storage"
-      description="管理存储 Bucket"
-      searchPlaceholder="当前页内搜索 Bucket 名称或 ID..."
-      isLoading={isLoading}
-      items={buckets}
-      columns={bucketColumns(tz)}
-      getSearchText={getSearchText}
-      serverPaging={{
-        page: paging.page,
-        pageSize: paging.pageSize,
-        hasPrev: paging.hasPrev,
-        hasNext: !!data?.nextPageToken,
-        onPrev: paging.goPrev,
-        onNext: () => paging.goNext(data?.nextPageToken),
-        onPageSizeChange: paging.setPageSize,
-      }}
-      detailPath={(b) => `/console/storage/${b.id}`}
-      toolbarActions={
-        writeable ? (
-          <Button asChild>
-            <Link to="/console/storage/new">
-              <Plus className="h-4 w-4 mr-2" />
-              新建 Bucket
-            </Link>
-          </Button>
-        ) : undefined
-      }
-      selectionActions={
-        writeable
-          ? (selected, clear) => (
-              <BulkDeleteButton
-                count={selected.length}
-                loading={bulkDeleting}
-                onConfirm={() => handleBulkDelete(selected, clear)}
+  const tableColumns: LegacyColumnDef<Bucket, unknown>[] = [
+    ...bucketColumns(tz),
+    ...(writeable
+      ? [
+          {
+            id: "actions",
+            header: "Actions",
+            cell: ({ row }: { row: { original: Bucket } }) => (
+              <RowDeleteButton
+                onConfirm={() => remove.mutate({ id: row.original.id })}
+                loading={remove.pending}
               />
-            )
-          : undefined
-      }
-      rowActions={
-        writeable
-          ? (b) => (
-              <RowDeleteButton onConfirm={() => remove.mutate(b.id)} loading={remove.isPending} />
-            )
-          : undefined
-      }
-      emptyTitle="暂无 Bucket"
-      emptyDescription="创建 Bucket 以上传文件"
-      emptyAction={
-        writeable ? (
-          <Button asChild>
-            <Link to="/console/storage/new">新建 Bucket</Link>
-          </Button>
-        ) : undefined
-      }
-    />
+            ),
+          } satisfies LegacyColumnDef<Bucket, unknown>,
+        ]
+      : []),
+  ];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Storage" description="Manage storage buckets" />
+
+      <KitListPage
+        list={shownList}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2 px-4 pb-2 pt-2">
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search buckets by name or ID on this page..."
+              className="h-8 w-56"
+            />
+            {selectedBuckets.length > 0 && writeable ? (
+              <BulkDeleteButton
+                count={selectedBuckets.length}
+                loading={bulkDeleting}
+                onConfirm={() => void handleBulkDelete()}
+              />
+            ) : null}
+            {writeable ? (
+              <Button size="sm" asChild className="ml-auto">
+                <Link to="/console/storage/new">
+                  <Plus className="h-4 w-4 mr-2" />
+                  New bucket
+                </Link>
+              </Button>
+            ) : null}
+          </div>
+        }
+        pagination={
+          <div className="px-4 pb-4">
+            <KeysetPagination list={list} pageSizeOptions={PAGE_SIZE_OPTIONS} />
+          </div>
+        }
+        emptyTitle={search !== "" ? "No matching buckets" : "No buckets yet"}
+        emptyDescription={
+          search !== "" ? "Adjust your search, or clear it to restore all rows on this page" : "Create a bucket to upload files"
+        }
+        emptyAction={
+          writeable ? (
+            <Button size="sm" asChild>
+              <Link to="/console/storage/new">New bucket</Link>
+            </Button>
+          ) : undefined
+        }
+      >
+        <div className="px-6 pb-2 pt-2">
+          <DataTable
+            list={shownList}
+            columns={tableColumns}
+            getRowId={(b) => b.id}
+            onRowClick={(b) => navigate({ to: `/console/storage/${b.id}` })}
+            selection={
+              writeable
+                ? {
+                    selectedIds,
+                    onToggle: toggleRow,
+                    onToggleAll: toggleAll,
+                  }
+                : undefined
+            }
+          />
+        </div>
+      </KitListPage>
+    </div>
   );
 }
 
 export function BucketNewPage() {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const { projectId } = useAuth();
   const { role } = useAdminRole();
   const [name, setName] = useState("");
   const [publicBucket, setPublicBucket] = useState(false);
 
-  const mutation = useMutation({
-    mutationFn: createBucket,
-    onSuccess: (bucket) => {
-      toast.success("Bucket 创建成功");
-      queryClient.invalidateQueries({ queryKey: ["buckets", projectId] });
-      navigate(`/console/storage/${bucket.id}`);
+  // 创建命令接线：kit 键自动失效（桶集合 + 项目用量统计，invalidates 显式声明）。
+  const create = useCommand(createBucketCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Bucket created");
+        navigate({ to: `/console/storage/${result.payload.id}` });
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
   return (
     <FormPageWrapper
-      title="新建 Bucket"
+      title="New bucket"
       backTo="/console/storage"
-      submitLabel="创建"
+      submitLabel="Create"
       onSubmit={(e) => {
         e.preventDefault();
-        mutation.mutate({ name, public: publicBucket });
+        create.mutate({ name, public: publicBucket });
       }}
-      loading={mutation.isPending}
+      loading={create.pending}
       submitDisabled={!canWrite(role)}
     >
-      <FormField id="name" label="Bucket 名称" value={name} onChange={setName} required placeholder="uploads" />
+      <FormField id="name" label="Bucket name" value={name} onChange={setName} required placeholder="uploads" />
       <label className="flex items-center gap-2 text-sm">
         <Checkbox checked={publicBucket} onChange={(e) => setPublicBucket(e.target.checked)} />
-        公开 Bucket（无凭证可匿名读取 read:any 文件）
+        Public bucket (read:any files readable anonymously without credentials)
       </label>
     </FormPageWrapper>
   );
 }
 
 export function BucketDetailPage() {
-  const { bucketId } = useParams<{ bucketId: string }>();
+  const { bucketId } = useParams({ strict: false });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const tz = useUserTimezone();
@@ -263,71 +343,102 @@ export function BucketDetailPage() {
   const [chunkUpload, setChunkUpload] = useState<{ file: File; key: string } | null>(null);
   const writeable = canWrite(role);
 
-  const { data: bucket, isLoading: bucketLoading } = useQuery({
-    queryKey: ["buckets", bucketId],
-    queryFn: () => getBucket(bucketId!),
-    enabled: !!bucketId,
+  // 子视图 kit 化批：桶详情读换轨 useRecord、用量单例读换轨 useRecord
+  //（storage-usage 资源，id = "current" 哨兵；projectId 进 scope 键——项目
+  // 分离保真）、文件列表换轨 useCollectionData 分页形——id/scope 未就绪即
+  // 自动停用（与旧 enabled 同义）；失效 = 桶/文件命令的 invalidates 声明
+  //（kit 键全 kind 命中，legacy 前缀桥退役）。
+  const bucketRecord = useRecord(bucketsResource, {
+    id: bucketId || undefined,
+    scope: { projectId: projectId ?? undefined },
   });
+  const bucket = bucketRecord.data;
+  const bucketLoading = bucketRecord.status === "loading";
 
-  const { data: usage } = useQuery({
-    queryKey: ["storage-usage", projectId],
-    queryFn: getStorageUsage,
-    enabled: !!projectId,
+  const usageRecord = useRecord(storageUsageResource, {
+    id: "current",
+    scope: { projectId: projectId ?? undefined },
   });
+  const usage = usageRecord.data;
 
   const filesPaging = useServerPaging();
-  const { data: filesData, isLoading: filesLoading } = useQuery({
-    queryKey: ["files", bucketId, filesPaging.pageSize, filesPaging.pageToken],
-    queryFn: () =>
-      listFiles(bucketId!, { pageSize: filesPaging.pageSize, pageToken: filesPaging.pageToken }),
-    enabled: !!bucketId,
-    placeholderData: (prev) => prev,
+  const filesData = useCollectionData(filesResource, {
+    scope: { projectId: projectId ?? undefined, bucketId: bucketId || undefined },
+    window: { size: filesPaging.pageSize, cursor: filesPaging.pageToken || undefined },
   });
-  const files = filesData?.rows ?? [];
+  const files = useMemo(
+    // rows 是 ReadonlyArray——ResourceListPage.items 形参为可变数组，浅拷贝
+    // 过桥（rows 引用跨渲染稳定，memo 不重复分配）。
+    () => [...filesData.rows],
+    [filesData.rows]
+  );
+  const filesLoading = filesData.status === "loading";
 
-  const updateBucketMutation = useMutation({
-    mutationFn: (input: { name?: string; public?: boolean }) =>
-      updateBucket(bucketId!, input),
-    onSuccess: () => {
-      toast.success("Bucket 设置已更新");
-      queryClient.invalidateQueries({ queryKey: ["buckets", bucketId] });
-      queryClient.invalidateQueries({ queryKey: ["buckets", projectId] });
-      queryClient.invalidateQueries({ queryKey: ["storage-usage", projectId] });
+  // 命令接线（§12.3）：桶 update/remove 挂资源（kit 键自动失效，legacy 前缀
+  // 桥已退役）；文件命令独立 descriptor——invalidates 指向 files 资源，无
+  // __scopeKeys 故显式传全量 scope（空 scope 投影对声明键集必 miss）。
+  // toast 单源 onSettled。
+  const updateBucketHandle = useCommand(updateBucketCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Bucket settings updated");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const removeBucket = useMutation({
-    mutationFn: (id: string) => deleteBucket(id),
-    onSuccess: () => {
-      toast.success("Bucket 已删除");
-      queryClient.invalidateQueries({ queryKey: ["buckets", projectId] });
-      navigate("/console/storage");
+  const removeBucket = useCommand(removeBucketCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Bucket deleted");
+        navigate({ to: "/console/storage" });
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const uploadMutation = useMutation({
-    mutationFn: (file: File) => uploadFile(bucketId!, file),
-    onSuccess: () => {
-      toast.success("文件上传成功");
-      queryClient.invalidateQueries({ queryKey: ["files", bucketId] });
+  const uploadMutation = useCommand(uploadFileDescriptor, {
+    // 裸 descriptor 无 __scopeKeys 不采纳 context——显式全量 scope（files
+    // 资源声明键集 projectId/bucketId 的失效投影轴）。
+    scope: { projectId: projectId ?? undefined, bucketId: bucketId || undefined },
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("File uploaded");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const deleteMutation = useMutation({
-    mutationFn: (fileId: string) => deleteFile(bucketId!, fileId),
-    onSuccess: () => {
-      toast.success("文件已删除");
-      queryClient.invalidateQueries({ queryKey: ["files", bucketId] });
+  const deleteMutation = useCommand(removeFileDescriptor, {
+    // 同上：全量 scope（空 scope 投影必 miss）。
+    scope: { projectId: projectId ?? undefined, bucketId: bucketId || undefined },
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("File deleted");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
   const fileColumns: ColumnDef<FileItem>[] = [
-    { key: "name", header: "文件名", cell: (f) => f.name },
-    { key: "size", header: "大小", cell: (f) => formatBytes(f.size) },
-    { key: "type", header: "类型", cell: (f) => f.mime_type },
+    { key: "name", header: "Name", cell: (f) => f.name },
+    { key: "size", header: "Size", cell: (f) => formatBytes(f.size) },
+    { key: "type", header: "Type", cell: (f) => f.mime_type },
     {
       key: "created",
-      header: "上传时间",
+      header: "Uploaded At",
       cell: (f) => formatDateTime(f.created_at, tz),
     },
   ];
@@ -347,11 +458,17 @@ export function BucketDetailPage() {
       const failed = results.filter((r) => r.status === "rejected").length;
       const succeeded = results.length - failed;
       if (failed > 0) {
-        toast.error(`删除完成：成功 ${succeeded} 个，失败 ${failed} 个`);
+        toast.error(`Deletion complete: ${succeeded} succeeded, ${failed} failed`);
       } else {
-        toast.success(`已删除 ${selected.length} 个文件`);
+        toast.success(`Deleted ${selected.length} files`);
       }
-      queryClient.invalidateQueries({ queryKey: ["files", bucketId] });
+      // 直调路径的失效（§12.10-② 命令式编排）：走 remove descriptor 的
+      // invalidates 声明；scope 必传全量（files 资源声明 ["projectId",
+      // "bucketId"]，空 scope 投影必 miss——子视图 kit 化批实参修正）。
+      invalidateAfterCommand(queryClient, removeFileDescriptor, {
+        projectId: projectId ?? undefined,
+        bucketId: bucketId || undefined,
+      });
       clear();
     } finally {
       setBulkDeleting(false);
@@ -365,13 +482,13 @@ export function BucketDetailPage() {
     <div className="space-y-6">
       <DetailPageWrapper
         title={bucket.name}
-        description="Bucket 详情与文件管理"
+        description="Bucket details and file management"
         backTo="/console/storage"
         actions={
           writeable ? (
             <DeleteButton
-              onConfirm={() => removeBucket.mutate(bucket.id)}
-              loading={removeBucket.isPending}
+              onConfirm={() => removeBucket.mutate({ id: bucket.id })}
+              loading={removeBucket.pending}
             />
           ) : undefined
         }
@@ -379,30 +496,30 @@ export function BucketDetailPage() {
         <DetailGrid
           items={[
             { label: "ID", value: bucket.id, mono: true },
-            { label: "名称", value: bucket.name },
-            { label: "创建时间", value: formatDateTime(bucket.created_at, tz) },
+            { label: "Name", value: bucket.name },
+            { label: "Created", value: formatDateTime(bucket.created_at, tz) },
           ]}
         />
       </DetailPageWrapper>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <UsageStatCard label="Bucket 数量" value={String(usage?.buckets ?? "—")} />
-        <UsageStatCard label="文件数量" value={String(usage?.files ?? "—")} />
-        <UsageStatCard label="总容量" value={usage ? formatBytes(usage.total_size) : "—"} />
+        <UsageStatCard label="Buckets" value={String(usage?.buckets ?? "—")} />
+        <UsageStatCard label="Files" value={String(usage?.files ?? "—")} />
+        <UsageStatCard label="Total size" value={usage ? formatBytes(usage.total_size) : "—"} />
         <Card>
           <CardHeader className="space-y-0 pb-3">
-            <CardTitle className="text-sm">公开访问</CardTitle>
+            <CardTitle className="text-sm">Public access</CardTitle>
           </CardHeader>
           <CardContent className="flex items-center gap-2">
             <Checkbox
               checked={bucket.public ?? false}
-              disabled={!writeable || updateBucketMutation.isPending}
+              disabled={!writeable || updateBucketHandle.pending}
               onChange={(e) =>
-                updateBucketMutation.mutate({ public: e.target.checked })
+                updateBucketHandle.mutate({ id: bucketId!, public: e.target.checked })
               }
             />
             <span className="text-sm text-muted-foreground">
-              允许无凭证匿名读取（read:any 文件）
+              Allow anonymous reads without credentials (read:any files)
             </span>
           </CardContent>
         </Card>
@@ -415,8 +532,13 @@ export function BucketDetailPage() {
             bucketId={bucketId!}
             file={chunkUpload.file}
             onSuccess={() => {
-              toast.success("文件上传成功");
-              queryClient.invalidateQueries({ queryKey: ["files", bucketId] });
+              toast.success("File uploaded");
+              // 直调路径的失效（§12.10-② 命令式编排）：upload descriptor 的
+              // invalidates 声明；scope 全量（空 scope 投影必 miss——实参修正）。
+              invalidateAfterCommand(queryClient, uploadFileDescriptor, {
+                projectId: projectId ?? undefined,
+                bucketId: bucketId || undefined,
+              });
               setChunkUpload(null);
             }}
             onError={() => {
@@ -429,8 +551,8 @@ export function BucketDetailPage() {
 
       <ResourceListPage
         title=""
-        cardTitle="文件列表"
-        searchPlaceholder="当前页内搜索文件名..."
+        cardTitle="Files"
+        searchPlaceholder="Search file names on this page..."
         isLoading={filesLoading}
         items={files}
         columns={fileColumns}
@@ -439,9 +561,9 @@ export function BucketDetailPage() {
           page: filesPaging.page,
           pageSize: filesPaging.pageSize,
           hasPrev: filesPaging.hasPrev,
-          hasNext: !!filesData?.nextPageToken,
+          hasNext: !!filesData.segment?.nextCursor,
           onPrev: filesPaging.goPrev,
-          onNext: () => filesPaging.goNext(filesData?.nextPageToken),
+          onNext: () => filesPaging.goNext(filesData.segment?.nextCursor),
           onPageSizeChange: filesPaging.setPageSize,
         }}
         detailPath={(f) => `/console/storage/${bucketId}/files/${f.id}`}
@@ -457,14 +579,14 @@ export function BucketDetailPage() {
                   e.target.value = "";
                   if (!file) return;
                   if (isTooLarge(file.size)) {
-                    toast.error("文件超过 156.25GB 分片上传上限");
+                    toast.error("File exceeds the 156.25GB chunked upload limit");
                     return;
                   }
                   if (shouldChunk(file.size)) {
                     setChunkUpload({ file, key: `${file.name}:${file.size}:${Date.now()}` });
                     return;
                   }
-                  uploadMutation.mutate(file);
+                  uploadMutation.mutate({ bucketId: bucketId!, file });
                 }}
               />
             </div>
@@ -486,30 +608,30 @@ export function BucketDetailPage() {
             <Button
               variant="ghost"
               size="icon"
-              title="下载"
+              title="Download"
               onClick={() => void downloadFile(bucketId!, f.id, f.name)}
             >
               <Download className="h-4 w-4" />
             </Button>
             {writeable && (
               <RowDeleteButton
-                onConfirm={() => deleteMutation.mutate(f.id)}
-                loading={deleteMutation.isPending}
+                onConfirm={() => deleteMutation.mutate({ bucketId: bucketId!, fileId: f.id })}
+                loading={deleteMutation.pending}
               />
             )}
           </>
         )}
-        emptyTitle="暂无文件"
-        emptyDescription="上传文件到此 Bucket"
+        emptyTitle="No files yet"
+        emptyDescription="Upload files to this bucket"
       />
     </div>
   );
 }
 
 export function FileDetailPage() {
-  const { bucketId, fileId } = useParams<{ bucketId: string; fileId: string }>();
+  const { bucketId, fileId } = useParams({ strict: false });
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const { projectId } = useAuth();
   const { role } = useAdminRole();
   const tz = useUserTimezone();
   const [shareOpen, setShareOpen] = useState(false);
@@ -518,11 +640,15 @@ export function FileDetailPage() {
   const [shareLoading, setShareLoading] = useState(false);
   const writeable = canWrite(role);
 
-  const { data: file, isLoading } = useQuery({
-    queryKey: ["files", bucketId, fileId],
-    queryFn: () => getFile(bucketId!, fileId!),
-    enabled: !!bucketId && !!fileId,
+  // 文件详情读换轨 useRecord（子视图 kit 化批）：id/scope 未就绪即自动停用
+  //（与旧 enabled 同义）；404 → null 空态直出；失效 = 文件命令 invalidates
+  //（kit record 键全 kind 命中）。
+  const fileRecord = useRecord(filesResource, {
+    id: fileId || undefined,
+    scope: { projectId: projectId ?? undefined, bucketId: bucketId || undefined },
   });
+  const file = fileRecord.data;
+  const isLoading = fileRecord.status === "loading";
 
   // Round3 H5-1：预览经 axios blob 拉取（自动带 X-Torchwood-Project 头），
   // 再 createObjectURL 渲染；卸载时 revokeObjectURL 防泄漏。
@@ -549,21 +675,34 @@ export function FileDetailPage() {
     };
   }, [bucketId, fileId]);
 
-  const remove = useMutation({
-    mutationFn: () => deleteFile(bucketId!, fileId!),
-    onSuccess: () => {
-      toast.success("文件已删除");
-      queryClient.invalidateQueries({ queryKey: ["files", bucketId] });
-      navigate(`/console/storage/${bucketId}`);
+  // 文件命令接线（独立 descriptor）：invalidates 指向 files 资源（列表/详情
+  // kit 键全 kind 命中，存量前缀桥退役）；无 __scopeKeys——显式全量 scope
+  //（空 scope 投影必 miss）；toast 单源 onSettled（§12.3）。
+  const remove = useCommand(removeFileDescriptor, {
+    scope: { projectId: projectId ?? undefined, bucketId: bucketId || undefined },
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("File deleted");
+        navigate({ to: `/console/storage/${bucketId}` });
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const rename = useMutation({
-    mutationFn: (name: string) => updateFile(bucketId!, fileId!, { name }),
-    onSuccess: () => {
-      toast.success("文件名已更新");
-      queryClient.invalidateQueries({ queryKey: ["files", bucketId, fileId] });
-      queryClient.invalidateQueries({ queryKey: ["files", bucketId] });
+  const rename = useCommand(renameFileDescriptor, {
+    // 同上：全量 scope（空 scope 投影必 miss）。
+    scope: { projectId: projectId ?? undefined, bucketId: bucketId || undefined },
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("File name updated");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -585,7 +724,7 @@ export function FileDetailPage() {
       setShareExpires(formatDateTime(expires_at, tz));
       setShareOpen(true);
     } catch (err) {
-      toast.error(err instanceof Error ? err.message : "生成分享链接失败");
+      toast.error(err instanceof Error ? err.message : "Failed to generate share link");
     } finally {
       setShareLoading(false);
     }
@@ -594,9 +733,9 @@ export function FileDetailPage() {
   const copyShare = async () => {
     try {
       await navigator.clipboard.writeText(shareUrl);
-      toast.success("链接已复制");
+      toast.success("Link copied");
     } catch {
-      toast.error("复制失败，请手动复制");
+      toast.error("Copy failed, please copy manually");
     }
   };
 
@@ -608,15 +747,15 @@ export function FileDetailPage() {
   return (
     <DetailPageWrapper
       title={file.name}
-      description="文件详情"
+      description="File details"
       backTo={`/console/storage/${bucketId}`}
-      backLabel="返回 Bucket"
+      backLabel="Back to bucket"
       actions={
         <div className="flex gap-2">
           {writeable && (
             <Button variant="outline" size="sm" onClick={generateShare} disabled={shareLoading}>
               <Link2 className="h-4 w-4 mr-2" />
-              分享链接
+              Share link
             </Button>
           )}
           <Button
@@ -625,10 +764,13 @@ export function FileDetailPage() {
             onClick={() => void downloadFile(bucketId!, file.id, file.name)}
           >
             <Download className="h-4 w-4 mr-2" />
-            下载
+            Download
           </Button>
           {writeable && (
-            <DeleteButton onConfirm={() => remove.mutate()} loading={remove.isPending} />
+            <DeleteButton
+              onConfirm={() => remove.mutate({ bucketId: bucketId!, fileId: fileId! })}
+              loading={remove.pending}
+            />
           )}
         </div>
       }
@@ -636,19 +778,19 @@ export function FileDetailPage() {
       <DetailGrid
         items={[
           { label: "ID", value: file.id, mono: true },
-          { label: "文件名", value: file.name },
-          { label: "大小", value: formatBytes(file.size) },
-          { label: "MIME 类型", value: file.mime_type },
+          { label: "Name", value: file.name },
+          { label: "Size", value: formatBytes(file.size) },
+          { label: "MIME type", value: file.mime_type },
           { label: "Bucket ID", value: file.bucket_id, mono: true },
-          { label: "创建时间", value: formatDateTime(file.created_at, tz) },
-          { label: "更新时间", value: formatDateTime(file.updated_at, tz) },
+          { label: "Created", value: formatDateTime(file.created_at, tz) },
+          { label: "Updated", value: formatDateTime(file.updated_at, tz) },
         ]}
       />
 
       {isImage && (
         <Card className="mt-6">
           <CardHeader>
-            <CardTitle className="text-base">预览</CardTitle>
+            <CardTitle className="text-base">Preview</CardTitle>
           </CardHeader>
           <CardContent>
             {previewUrl ? (
@@ -659,7 +801,7 @@ export function FileDetailPage() {
               />
             ) : (
               <div className="flex h-40 items-center justify-center rounded-lg border text-sm text-muted-foreground">
-                {previewFailed ? "预览加载失败" : "预览加载中..."}
+                {previewFailed ? "Failed to load preview" : "Loading preview..."}
               </div>
             )}
           </CardContent>
@@ -668,13 +810,13 @@ export function FileDetailPage() {
 
       <Card className="mt-6">
         <CardHeader>
-          <CardTitle className="text-base">重命名</CardTitle>
+          <CardTitle className="text-base">Rename</CardTitle>
         </CardHeader>
         <CardContent className="flex items-end gap-2">
           <div className="flex-1 space-y-2">
             <FormField
               id="rename"
-              label="文件名"
+              label="Name"
               value={newName}
               onChange={(v) => {
                 setNewName(v);
@@ -684,10 +826,12 @@ export function FileDetailPage() {
             />
           </div>
           <Button
-            disabled={!writeable || !nameDirty || !newName.trim() || rename.isPending}
-            onClick={() => rename.mutate(newName.trim())}
+            disabled={!writeable || !nameDirty || !newName.trim() || rename.pending}
+            onClick={() =>
+              rename.mutate({ bucketId: bucketId!, fileId: fileId!, name: newName.trim() })
+            }
           >
-            {rename.isPending ? "保存中..." : "保存"}
+            {rename.pending ? "Saving..." : "Save"}
           </Button>
         </CardContent>
       </Card>
@@ -695,20 +839,20 @@ export function FileDetailPage() {
       <Dialog open={shareOpen} onOpenChange={setShareOpen}>
         <DialogContent className="max-w-lg">
           <DialogHeader>
-            <DialogTitle>分享链接</DialogTitle>
+            <DialogTitle>Share link</DialogTitle>
             <DialogDescription>
-              短期匿名访问链接，过期时间：{shareExpires}
+              Short-term anonymous access link, expires at: {shareExpires}
             </DialogDescription>
           </DialogHeader>
           <div className="flex items-center gap-2">
             <Input readOnly value={shareUrl} className="font-mono text-xs" />
-            <Button size="icon" variant="outline" onClick={copyShare} title="复制">
+            <Button size="icon" variant="outline" onClick={copyShare} title="Copy">
               <Copy className="h-4 w-4" />
             </Button>
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setShareOpen(false)}>
-              关闭
+              Close
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -8,15 +8,15 @@ import (
 	"time"
 
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
-	"github.com/lynx-go/grpcapi/gateway"
-	"github.com/lynx-go/lynx"
-	lynxhttp "github.com/lynx-go/lynx/server/http"
+	"github.com/lynxland/grpcapi/gateway"
+	"github.com/lynxland/grpcapi/policy"
+	"github.com/lynxland/lynx"
+	lynxhttp "github.com/lynxland/lynx/server/http"
 	clientv1 "github.com/torchwoodcloud/torchwood/genproto/client/v1"
 	consolev1 "github.com/torchwoodcloud/torchwood/genproto/console/v1"
 	serverv1 "github.com/torchwoodcloud/torchwood/genproto/server/v1"
 	apirealtime "github.com/torchwoodcloud/torchwood/internal/api/realtime"
 	"github.com/torchwoodcloud/torchwood/internal/api/serverhttp"
-	domainauth "github.com/torchwoodcloud/torchwood/internal/domain/auth"
 	"github.com/torchwoodcloud/torchwood/internal/infra/health"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/config"
 	"google.golang.org/grpc"
@@ -27,16 +27,32 @@ type GRPCGatewayServer struct {
 }
 
 // authIncomingHeaderMatcher / authOutgoingHeaderMatcher：入/出站 header
-// matcher 机制换库（grpcapi 阶段 1，gateway.IncomingMatcher/OutgoingMatcher），
-// 项目专属头经参数注入，包级变量保留供矩阵测试与装配共用：
+// 策略（gateway.HeaderPolicy，v0.3.0 形态；原 v0.2.1 的 IncomingMatcher/
+// OutgoingMatcher 垫片已弃用），包级变量保留供矩阵测试与装配共用：
 //   - 入站 authorization 恒拒绝（放行即双写 401），基础放行集
 //     cookie/x-api-key/x-request-id/idempotency-key + 项目头 x-torchwood-project；
 //   - 出站 set-cookie 与幂等重放标记 x-torchwood-replayed 直透为响应头，
 //     其余 key 保持 Grpc-Metadata- 前缀默认行为。
 var (
-	authIncomingHeaderMatcher = gateway.IncomingMatcher("x-torchwood-project")
-	authOutgoingHeaderMatcher = gateway.OutgoingMatcher("x-torchwood-replayed")
+	authIncomingHeaderMatcher = incomingHeaderPolicy("x-torchwood-project")
+	authOutgoingHeaderMatcher = outgoingHeaderPolicy("x-torchwood-replayed")
 )
+
+// incomingHeaderPolicy 在默认放行集之上追加项目头（与 v0.2.1
+// IncomingMatcher 垫片行为等价）。
+func incomingHeaderPolicy(extra string) func(string) (string, bool) {
+	p := gateway.DefaultHeaderPolicy()
+	p.Allow = append(p.Allow, extra)
+	return gateway.IncomingPolicy(p)
+}
+
+// outgoingHeaderPolicy 在默认直透集之上追加项目头（与 v0.2.1
+// OutgoingMatcher 垫片行为等价）。
+func outgoingHeaderPolicy(extra string) func(string) (string, bool) {
+	p := gateway.DefaultHeaderPolicy()
+	p.Direct = append(p.Direct, extra)
+	return gateway.OutgoingPolicy(p)
+}
 
 func NewGRPCGatewayServer(
 	app lynx.App,
@@ -44,11 +60,10 @@ func NewGRPCGatewayServer(
 	checkers *health.Checkers,
 	fileHandler *serverhttp.FileHandler,
 	oauthHandler *serverhttp.OAuthHandler,
-	functionsHandler *serverhttp.FunctionsHandler,
 	paymentsHandler *serverhttp.PaymentsHandler,
 	functionTriggersHandler *serverhttp.FunctionTriggersHandler,
 	realtimeHandler *apirealtime.Handler,
-	policySet *domainauth.PolicySet,
+	policySet *policy.Set,
 ) (*GRPCGatewayServer, error) {
 	httpCfg := cfg.GetServer().GetHttp()
 	timeout := parseDuration(httpCfg.GetTimeout(), 60*time.Second)
@@ -90,6 +105,9 @@ func NewGRPCGatewayServer(
 		registerClient(serverv1.NewGroupsServiceClient, serverv1.RegisterGroupsServiceHandlerClient),
 		registerClient(serverv1.NewDatabasesServiceClient, serverv1.RegisterDatabasesServiceHandlerClient),
 		registerClient(serverv1.NewFunctionsServiceClient, serverv1.RegisterFunctionsServiceHandlerClient),
+		// Webhooks 一等公民（functions-v4.md §6，D5）：/v1/server/webhooks
+		// CRUD + deliveries 浏览/重投（Console/CLI/Agent 经 gateway 消费）。
+		registerClient(serverv1.NewWebhooksServiceClient, serverv1.RegisterWebhooksServiceHandlerClient),
 		registerClient(serverv1.NewPaymentsServiceClient, serverv1.RegisterPaymentsServiceHandlerClient),
 		registerClient(serverv1.NewBillingServiceClient, serverv1.RegisterBillingServiceHandlerClient),
 		registerClient(clientv1.NewPaymentsServiceClient, clientv1.RegisterPaymentsServiceHandlerClient),
@@ -127,7 +145,6 @@ func NewGRPCGatewayServer(
 	// Custom HTTP handlers for file upload/download and OAuth callbacks.
 	fileHandler.Register(mux)
 	oauthHandler.Register(mux)
-	functionsHandler.Register(mux)
 	paymentsHandler.Register(mux)
 	// /f/{project_id}/{trigger_token}（P1 触发器模块）：公开触发路由，
 	// token 即鉴权，不经 gRPC 拦截器链。

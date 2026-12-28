@@ -19,11 +19,11 @@ import (
 // 客户端调用面（P2，设计 §4/§5）：Client API（END_USER）按 per-function 策略
 // 调用函数。链路 = RequireEndUser → 策略门（enabled / client_callable /
 // 匿名一期拒绝）→ 每用户限频（可配窗口，Redis 固定窗口 + DB 降级）→ 每用户
-// 并发闸门 → 既有参数化 createExecution（Source="client"、invoking_user_id、
-// 幂等键、data 严格 32KB）。执行身份铸造（P0）与账本 operator 溯源
-// （function+user）在既有链路内自动生效。
+// 并发闸门 → 既有 invokeInternal 入账链路（TriggerSourceClient、invoking_user_id、
+// 幂等键、data 严格 32KB）。执行签名（v4 §3：函数密钥对 endpoint 出站请求
+// 签名）与账本 operator 溯源（function+user）在既有链路内自动生效。
 //
-// 审计豁免（设计 §6 约束③）：本入口的审计载体是 function_executions 行
+// 审计豁免（设计 §6 约束③）：本入口的审计载体是 function_invocations 行
 // （含 invoking_user_id），该 RPC 在 AuditInterceptor 跳过清单内。
 const (
 	// clientQuotaKeyPrefix 是限频 Redis 键前缀（设计 §5）：
@@ -32,12 +32,12 @@ const (
 	// defaultPerUserConcurrency 是每用户并发闸门默认上限（config 可覆盖）。
 	// 默认 8（2026-09-21 上调，原 2）：Agent-Native 定位下单用户（同一 API
 	// key / 会话）并发突发是常态，2 会在第 3 个请求就排队、5s 超时 429；8
-	// 配合函数层 max_instances/池总量上限仍约束单用户挤占（闸门是每用户
-	// 近似全局的，真正防耗尽在 dispatcher 容量门）。
+	// 配合每用户限频仍约束单用户挤占（闸门是每用户近似全局的，v4 执行容量
+	// 归 substrate——平台侧挤压防线即本闸门 + 限频）。
 	defaultPerUserConcurrency = 8
 	// defaultUserQueueHeadTimeout 是并发闸门排队队首默认超时。默认 10s
-	// （2026-09-21 上调，原 5s）：与 dispatcher 池队首超时口径一致——闸门
-	// 放行后仍可能在该函数的池队列上等，闸门先超时等于白等。
+	// （2026-09-21 上调，原 5s）：同步调用方不得无界等待——闸门队首超时
+	// ResourceExhausted，由调用方决定重试或放弃。
 	defaultUserQueueHeadTimeout = 10 * time.Second
 	// quotaReason 是配额超额错误的 ErrorInfo.Reason。
 	quotaReason = "FUNCTIONS.INVOKE_QUOTA_EXCEEDED"
@@ -49,22 +49,20 @@ type ClientInvokeCommand struct {
 	ProjectID  string
 	FunctionID string
 	Data       string
-	// DeploymentID 可选：缺省用最新 ready deployment。
-	DeploymentID string
 	// IdempotencyKey 可选：网络超时重试防重复执行。(project, function, user,
-	// key) 唯一去重，命中返回既有 execution 原样（running 返回 running）。
+	// key) 唯一去重，命中返回既有 invocation 原样（running 返回 running）。
 	IdempotencyKey string
 }
 
 // ClientInvokeResult 是客户端调用结果：Reused=true 表示命中幂等（既有执行
 // 原样返回，未重新执行）。
 type ClientInvokeResult struct {
-	Record *domainfunctions.ExecutionRecord
+	Record *domainfunctions.InvocationRecord
 	Reused bool
 }
 
 // ClientInvoke 执行一次客户端调用（同步默认，≤30s 沿用既有路径；长任务走
-// Server 面 CreateExecution(async=true)）。
+// Server 面 Invoke(async=true)）。
 func (f *Functions) ClientInvoke(ctx context.Context, cmd ClientInvokeCommand) (*ClientInvokeResult, error) {
 	// 身份门：仅端用户（admin/API key/匿名一律拒绝）。匿名会话洗限频的
 	// 对策在一期是「匿名根本进不来」（Q4 拍板：client_anonymous_allowed
@@ -85,12 +83,12 @@ func (f *Functions) ClientInvoke(ctx context.Context, cmd ClientInvokeCommand) (
 		f.observeClientInvoke(cmd, InvokeResultNotFound)
 		return nil, status.Error(codes.NotFound, "function not found")
 	}
-	// enabled 门沿用既有 disabled 语义（createExecution 同型错误）。
+	// enabled 门沿用既有 disabled 语义（Invoke 同型错误）。
 	if !fn.Enabled {
 		return nil, status.Error(codes.FailedPrecondition, "function is disabled")
 	}
 	// 策略门（存量全 FALSE ⇒ fail-closed）：非 client_callable →
-	// PermissionDenied（这不是 CreateExecution 的放开，是带独立策略门的新入口）。
+	// PermissionDenied（这是带独立策略门的调用入口——服务端面 Invoke 另行守卫）。
 	if !fn.ClientCallable {
 		f.observeClientInvoke(cmd, InvokeResultError)
 		return nil, status.Error(codes.PermissionDenied, "function is not client-callable")
@@ -106,8 +104,9 @@ func (f *Functions) ClientInvoke(ctx context.Context, cmd ClientInvokeCommand) (
 		}
 	}
 
-	// 每用户并发闸门（P2，设计 §5）：防单用户挤占执行槽（噪声邻居是开放
-	// 客户端触发面的头号风险）。全局 run 信号量/池上限之外的第二道门。
+	// 每用户并发闸门（P2，设计 §5）：防单用户挤占调用目标（噪声邻居是开放
+	// 客户端触发面的头号风险）。v4 执行面在常驻 endpoint（容量归 substrate），
+	// 闸门是平台侧唯一挤压防线。
 	release, err := f.userGate.acquire(ctx, userID)
 	if err != nil {
 		f.observeClientInvoke(cmd, InvokeResultQuota)
@@ -115,10 +114,9 @@ func (f *Functions) ClientInvoke(ctx context.Context, cmd ClientInvokeCommand) (
 	}
 	defer release()
 
-	rec, err := f.createExecution(ctx, CreateExecutionCommand{
+	rec, err := f.invokeInternal(ctx, InvokeCommand{
 		ProjectID:      cmd.ProjectID,
 		FunctionID:     cmd.FunctionID,
-		DeploymentID:   cmd.DeploymentID,
 		Data:           cmd.Data,
 		Source:         domainfunctions.TriggerSourceClient,
 		InvokingUserID: userID,
@@ -128,10 +126,10 @@ func (f *Functions) ClientInvoke(ctx context.Context, cmd ClientInvokeCommand) (
 	})
 	if err != nil {
 		// 幂等命中：并发同键第二请求预占 INSERT 冲突 → 回读既有行原样返回
-		// （running 返回 running；设计 §4「重复键在执行进行中返回既有记录，
+		// （running 返回 running；设计 §4「重复键在调用进行中返回既有记录，
 		// 完成则原样返回」）。
-		if cmd.IdempotencyKey != "" && errors.Is(err, domainfunctions.ErrExecutionIdempotencyConflict) {
-			existing, gerr := f.repo.GetExecutionByIdempotencyKey(ctx, cmd.ProjectID, cmd.FunctionID, userID, cmd.IdempotencyKey)
+		if cmd.IdempotencyKey != "" && errors.Is(err, domainfunctions.ErrInvocationIdempotencyConflict) {
+			existing, gerr := f.repo.GetInvocationByIdempotencyKey(ctx, cmd.ProjectID, cmd.FunctionID, userID, cmd.IdempotencyKey)
 			if gerr == nil && existing != nil {
 				f.observeClientInvoke(cmd, InvokeResultOK)
 				return &ClientInvokeResult{Record: existing, Reused: true}, nil
@@ -141,15 +139,15 @@ func (f *Functions) ClientInvoke(ctx context.Context, cmd ClientInvokeCommand) (
 			return nil, status.Error(codes.Internal, "idempotency conflict but existing execution unavailable")
 		}
 		// 终态 failed 按结果返回（设计 §4「函数执行失败是结果而非传输错误」）：
-		// runExecution 的错误分支已把 failed 记录入库（摘要/Error + 输出截断），
+		// runInvocation 的错误分支已把 failed 记录入库（摘要/Error + 输出截断），
 		// 同步快路径却把 err 一路上抛成 grpc UNKNOWN/500——调用方拿不到
 		// execution_id，也无法区分函数失败与平台故障。此处回收：rec 非空且
 		// status=failed 即函数结局，按 200+failed 返回记录。**超时除外**：
 		// DeadlineExceeded 维持错误传播（调用方按超时语义重试/放弃，mlbridge
 		// 映射 FUNCTION_TIMEOUT 信封而非 payload 层错误）。执行级失败指标
-		// （executions_total{status=failed}）已由 runExecution 侧记录，入口
+		// （executions_total{status=failed}）已由 runInvocation 侧记录，入口
 		// 计数按调用面成功（face 200）记 ok。
-		if rec != nil && rec.Status == domainfunctions.ExecutionStatusFailed &&
+		if rec != nil && rec.Status == domainfunctions.InvocationStatusFailed &&
 			!errors.Is(err, context.DeadlineExceeded) && status.Code(err) != codes.DeadlineExceeded {
 			f.observeClientInvoke(cmd, InvokeResultOK)
 			return &ClientInvokeResult{Record: rec, Reused: false}, nil
@@ -162,7 +160,7 @@ func (f *Functions) ClientInvoke(ctx context.Context, cmd ClientInvokeCommand) (
 }
 
 // checkClientQuota 判定每用户限频：Redis 固定窗口优先；Redis 故障降级为
-// function_executions 窗口内计数（trigger_source='client' AND invoking_user_id
+// function_invocations 窗口内计数（trigger_source='client' AND invoking_user_id
 // AND created_at >= 窗口起点——依赖 Q7 保留分级先落地，48h 时间窗保证计数行
 // 在最长窗口内不被条数 prune 裁掉）；DB 亦不可用则拒绝（fail-closed，与
 // 配额哲学对齐——经济语义的限频不做通用限流式 fail-open 熔断）。

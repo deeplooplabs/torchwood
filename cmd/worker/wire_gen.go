@@ -7,8 +7,8 @@
 package main
 
 import (
-	"github.com/lynx-go/lynx"
-	"github.com/lynx-go/lynx/boot"
+	"github.com/lynxland/lynx"
+	"github.com/lynxland/lynx/boot"
 	"github.com/torchwoodcloud/torchwood/internal/app/analytics"
 	"github.com/torchwoodcloud/torchwood/internal/app/assets"
 	billing2 "github.com/torchwoodcloud/torchwood/internal/app/billing"
@@ -17,6 +17,7 @@ import (
 	payments2 "github.com/torchwoodcloud/torchwood/internal/app/payments"
 	storage2 "github.com/torchwoodcloud/torchwood/internal/app/storage"
 	"github.com/torchwoodcloud/torchwood/internal/app/subscriptions"
+	webhooks2 "github.com/torchwoodcloud/torchwood/internal/app/webhooks"
 	"github.com/torchwoodcloud/torchwood/internal/infra/billing"
 	"github.com/torchwoodcloud/torchwood/internal/infra/bun/bunrepo"
 	"github.com/torchwoodcloud/torchwood/internal/infra/clients"
@@ -26,6 +27,7 @@ import (
 	"github.com/torchwoodcloud/torchwood/internal/infra/queue"
 	"github.com/torchwoodcloud/torchwood/internal/infra/realtime"
 	"github.com/torchwoodcloud/torchwood/internal/infra/storage"
+	"github.com/torchwoodcloud/torchwood/internal/infra/webhooks"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/bootkit"
 	"github.com/torchwoodcloud/torchwood/worker"
 )
@@ -55,33 +57,36 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 	drainHooks := bootkit.NewDrains()
 	preStopHooks := bootkit.NewPreStops()
 	postStopHooks := bootkit.NewPostStops()
-	dispatcherExecutor := functions.NewDispatcherExecutor(appConfig)
+	httpInvoker := functions.NewInvoker(appConfig)
+	client := webhooks.NewGuardedDeliveryClient()
+	httpNotifier := webhooks.NewNotifier(client)
 	functionRepo := bunrepo.NewFunctionRepository(database)
-	client := clients.NewRedis(dataClients)
-	sharedQueue := queue.NewRedisQueue(client)
-	redisCounter := billing.NewRedisCounter(client)
-	redisRebuildDedup := functions.NewRedisRebuildDedup(client)
-	semaphores := functions2.ProvideSemaphores(client, appConfig, redisRebuildDedup)
-	redisExecutionTokenService := functions.NewRedisExecutionTokenService(client)
+	redisClient := clients.NewRedis(dataClients)
+	sharedQueue := queue.NewRedisQueue(redisClient)
+	redisCounter := billing.NewRedisCounter(redisClient)
+	redisExecutionTokenService := functions.NewRedisExecutionTokenService(redisClient)
 	triggerRepo := bunrepo.NewFunctionTriggerRepository(database)
+	clientQuotaLimiter := functions.NewClientQuotaLimiter(redisClient)
+	functionsFunctions := functions2.NewFunctions(appConfig, httpInvoker, httpNotifier, functionRepo, sharedQueue, redisCounter, repository, redisExecutionTokenService, triggerRepo, clientQuotaLimiter)
+	webhookRepo := bunrepo.NewWebhookRepository(database)
+	deliveryRepo := bunrepo.NewWebhookDeliveryRepository(database)
+	service := webhooks2.NewService(webhookRepo, deliveryRepo, httpNotifier, repository, appConfig)
+	workerWorker := worker.NewWorkerWithWebhooks(functionsFunctions, sharedQueue, logger, redisClient, database, service)
 	objectStore, err := storage.NewMinioObjectStore(appConfig)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
 	}
-	zipStore := functions.NewBucketZipStore(appConfig, objectStore)
-	functionsFunctions := functions2.NewFunctionsWithUsage(appConfig, dispatcherExecutor, functionRepo, sharedQueue, redisCounter, repository, semaphores, redisExecutionTokenService, triggerRepo, zipStore)
-	workerWorker := worker.NewWorkerWithEventTriggers(functionsFunctions, sharedQueue, logger, client, database)
-	uploadSessionStore := storage.NewRedisUploadSessionStore(client)
+	uploadSessionStore := storage.NewRedisUploadSessionStore(redisClient)
 	bucketRepository := bunrepo.NewBucketRepository(database)
 	fileRepository := bunrepo.NewFileRepository(database)
 	v := NewStorageOptions()
 	storageStorage := storage2.NewStorage(appConfig, repository, objectStore, uploadSessionStore, bucketRepository, fileRepository, v...)
 	chunkCleaner := worker.NewChunkCleaner(storageStorage, logger)
 	streamTrimmer := worker.NewStreamTrimmer(sharedQueue, logger)
-	realtimeTransport := realtime.NewStreamTransport(client)
+	realtimeTransport := realtime.NewStreamTransport(redisClient)
 	outboxWorker := events.NewOutboxWorker(database, realtimeTransport, logger)
-	outboxWorkerService := worker.NewOutboxWorkerService(outboxWorker, logger)
+	runnerService := newOutboxWorkerService(outboxWorker, logger)
 	orderRepo := bunrepo.NewPaymentOrderRepository(database)
 	callbackEventRepo := bunrepo.NewPaymentCallbackEventRepository(database)
 	fulfillmentRepo := bunrepo.NewPaymentFulfillmentRepository(database)
@@ -121,7 +126,7 @@ func wireBootstrap(app lynx.App) (*boot.Bootstrap, func(), error) {
 	analyticsRollupWorker := worker.NewAnalyticsRollupWorker(rollup, logger)
 	maintenance := analytics.NewMaintenanceFromConfig(appConfig, analyticsWorkerRepository, analyticsWorkerRepository, repository, logger)
 	analyticsMaintenanceWorker := worker.NewAnalyticsMaintenanceWorker(maintenance, logger)
-	v2 := NewComponents(workerWorker, chunkCleaner, streamTrimmer, outboxWorkerService, paymentCloser, assetExpirer, subscriptionBiller, usageRollupWorker, leaderboardsCleaner, leaderboardsSettler, analyticsRollupWorker, analyticsMaintenanceWorker)
+	v2 := NewComponents(workerWorker, chunkCleaner, streamTrimmer, runnerService, paymentCloser, assetExpirer, subscriptionBiller, usageRollupWorker, leaderboardsCleaner, leaderboardsSettler, analyticsRollupWorker, analyticsMaintenanceWorker)
 	v3 := bootkit.NewComponentBuilders()
 	bootstrap := boot.New(preStartHooks, drainHooks, preStopHooks, postStopHooks, v2, v3)
 	return bootstrap, func() {

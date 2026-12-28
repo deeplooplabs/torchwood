@@ -1,5 +1,6 @@
 import { cleanup, render, screen, waitFor } from "@testing-library/react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import { useLocation } from "@tanstack/react-router";
+import { TestRouter } from "@/test-utils/TestRouter";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { getSetupStatus } from "@/api/auth";
 import { Login } from "./Login";
@@ -22,18 +23,30 @@ vi.mocked(getSetupStatus).mockResolvedValue({
 
 function LocationProbe() {
   const loc = useLocation();
-  return <div data-testid="loc">{loc.pathname + loc.search}</div>;
+  // TanStack search 是对象——回拼查询串形态（探针断言用）
+  const qs = new URLSearchParams(
+    Object.entries(loc.search as Record<string, unknown>).map(([k, v]) => [k, String(v)])
+  ).toString();
+  return <div data-testid="loc">{loc.pathname + (qs ? `?${qs}` : "")}</div>;
 }
 
 function renderLogin(entry: string) {
   return render(
-    <MemoryRouter initialEntries={[entry]}>
-      <LocationProbe />
-      <Routes>
-        <Route path="/console/login" element={<Login />} />
-        <Route path="/console" element={<div>console-page</div>} />
-      </Routes>
-    </MemoryRouter>
+    <TestRouter
+      initialEntries={[entry]}
+      routes={[
+        {
+          path: "/console/login",
+          element: (
+            <>
+              <LocationProbe />
+              <Login />
+            </>
+          ),
+        },
+        { path: "/*", element: <div>console-page</div> },
+      ]}
+    />
   );
 }
 
@@ -53,7 +66,7 @@ describe("Login 弹跳断路器", () => {
     });
     expect(screen.getByRole("textbox", { name: "Email" })).toBeTruthy();
     expect(screen.getByTestId("loc").textContent).toBe("/console/login?expired=1");
-    expect(screen.getByText("会话已过期，请重新登录")).toBeTruthy();
+    expect(screen.getByText("Session expired. Please sign in again.")).toBeTruthy();
   });
 
   it("无 expired 标记且已认证时保持原行为自动跳回 console", async () => {
@@ -76,7 +89,7 @@ describe("Login 弹跳断路器", () => {
     expect(
       screen.getByTestId("loc").textContent
     ).toBe("/console/login?reason=password_changed");
-    expect(screen.getByText("密码已修改，请重新登录")).toBeTruthy();
+    expect(screen.getByText("Password changed. Please sign in again.")).toBeTruthy();
   });
 
   it("未认证时不跳转,正常渲染登录表单", async () => {
@@ -87,6 +100,6 @@ describe("Login 弹跳断路器", () => {
       expect(getSetupStatus).toHaveBeenCalled();
     });
     expect(screen.getByRole("textbox", { name: "Email" })).toBeTruthy();
-    expect(screen.queryByText("会话已过期，请重新登录")).toBeNull();
+    expect(screen.queryByText("Session expired. Please sign in again.")).toBeNull();
   });
 });

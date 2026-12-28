@@ -1,25 +1,30 @@
+import {
+  createInviteCodeCommand,
+  inviteCodesResource,
+  projectsResource,
+  removeInviteCodeCommand,
+  removeProjectCommand,
+  updateOAuthAllowlistCommand,
+  updateProjectCommand,
+} from "@/kit/projects";
+import {
+  oauthProvidersResource,
+  removeOAuthProviderCommand,
+  upsertOAuthProviderCommand,
+} from "@/kit/oauthProviders";
+import { describeApiError } from "@/kit/errors";
 import { useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useParams } from "@tanstack/react-router";
+import { useCollectionData, useCommand, useRecord } from "@lynxland/uikit-core";
 import { toast } from "sonner";
 import { Copy, Plus, Trash2 } from "lucide-react";
 import {
-  deleteProject,
-  getProject,
-  updateProject,
-  updateOAuthRedirectAllowlist,
-  listInviteCodes,
-  createInviteCode,
-  deleteInviteCode,
   type Project,
   type InviteCode,
 } from "@/api/projects";
 import {
   OAUTH_PROVIDER_OPTIONS,
-  deleteOAuthProvider,
-  listOAuthProviders,
   oauthCallbackURL,
-  upsertOAuthProvider,
   type OAuthProvider,
 } from "@/api/oauthProviders";
 import { useAuth } from "@/hooks/useAuth";
@@ -35,6 +40,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { DateTimePicker } from "@/components/ui/datetime-picker";
 import { Label } from "@/components/ui/label";
 import {
   Select,
@@ -66,15 +72,16 @@ type SettingsTab = "general" | "auth" | "oauth" | "danger";
 // 因此页面挂载时经 useProjectScopeSync 把 selector 同步到 :id，并在同步完成前
 // 不渲染 OAuth 面板——否则直接访问 URL 时会以旧项目身份查询/保存。
 export function ProjectSettingsPage() {
-  const { id } = useParams<{ id: string }>();
+  const { id } = useParams({ strict: false });
   const [tab, setTab] = useState<SettingsTab>("general");
   const { role } = useAdminRole();
 
-  const { data: project, isLoading } = useQuery({
-    queryKey: ["projects", id],
-    queryFn: () => getProject(id!),
-    enabled: !!id,
-  });
+  // 详情读换轨 useRecord（子视图 kit 化批）：id 未就绪即停用（与旧 enabled
+  // 同义）；404 → null 空态直出（recordOrNull 手写方言，不引 restRecord）。
+  // projectsResource 平台级无 scope 声明——useRecord 不传 scope。
+  const projectRecord = useRecord(projectsResource, { id: id ?? undefined });
+  const project = projectRecord.data;
+  const isLoading = projectRecord.status === "loading";
 
   const synced = useProjectScopeSync(project?.id);
 
@@ -87,7 +94,7 @@ export function ProjectSettingsPage() {
     <div className="space-y-6 max-w-4xl">
       <PageHeader
         title="Settings"
-        description={`项目「${project.name}」的配置与管理`}
+        description={`Settings and management for "${project.name}"`}
       />
 
       <div className="flex gap-2 border-b pb-2">
@@ -96,14 +103,14 @@ export function ProjectSettingsPage() {
           size="sm"
           onClick={() => setTab("general")}
         >
-          基本信息
+          General
         </Button>
         <Button
           variant={tab === "auth" ? "default" : "ghost"}
           size="sm"
           onClick={() => setTab("auth")}
         >
-          注册与登录
+          Sign-up & Sign-in
         </Button>
         <Button
           variant={tab === "oauth" ? "default" : "ghost"}
@@ -117,7 +124,7 @@ export function ProjectSettingsPage() {
           size="sm"
           onClick={() => setTab("danger")}
         >
-          危险区
+          Danger Zone
         </Button>
       </div>
 
@@ -145,24 +152,27 @@ function GeneralPanel({
   project: Project;
   editable: boolean;
 }) {
-  const queryClient = useQueryClient();
   const tz = useUserTimezone();
   const [name, setName] = useState(project.name);
   const [description, setDescription] = useState(project.description ?? "");
 
-  const update = useMutation({
-    mutationFn: () =>
-      updateProject(project.id, { name, description }),
-    onSuccess: () => {
-      toast.success("项目信息已保存");
-      queryClient.invalidateQueries({ queryKey: ["projects", project.id] });
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+  // 写路径命令化（§12.9 阶段 2）：结果两分；存量项目键经 descriptor
+  // 自带 legacyKeys 宽前缀失效（§12.10-②，页面手动桥退役）。
+  const update = useCommand(updateProjectCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Project info saved");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    update.mutate();
+    update.mutate({ id: project.id, name, description });
   };
 
   return (
@@ -170,32 +180,32 @@ function GeneralPanel({
       <DetailGrid
         items={[
           { label: "ID", value: project.id, mono: true },
-          { label: "名称", value: project.name },
-          { label: "描述", value: project.description || "—" },
-          { label: "状态", value: project.status },
-          { label: "创建时间", value: formatDateTime(project.created_at, tz) },
-          { label: "更新时间", value: formatDateTime(project.updated_at, tz) },
+          { label: "Name", value: project.name },
+          { label: "Description", value: project.description || "—" },
+          { label: "Status", value: project.status },
+          { label: "Created", value: formatDateTime(project.created_at, tz) },
+          { label: "Updated", value: formatDateTime(project.updated_at, tz) },
         ]}
       />
       <form className="space-y-4 rounded-lg border p-6" onSubmit={onSubmit}>
-        <h3 className="text-sm font-medium">编辑基本信息</h3>
+        <h3 className="text-sm font-medium">Edit Basic Info</h3>
         <FormField
           id="project_name"
-          label="名称"
+          label="Name"
           value={name}
           onChange={setName}
           required
-          placeholder="项目名称"
+          placeholder="Project name"
         />
         <FormField
           id="project_description"
-          label="描述"
+          label="Description"
           value={description}
           onChange={setDescription}
-          placeholder="可选描述"
+          placeholder="Optional description"
         />
-        <Button type="submit" disabled={!editable || update.isPending}>
-          {update.isPending ? "保存中…" : "保存"}
+        <Button type="submit" disabled={!editable || update.pending}>
+          {update.pending ? "Saving…" : "Save"}
         </Button>
       </form>
     </div>
@@ -241,14 +251,17 @@ function DangerZonePanel({
   editable: boolean;
 }) {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
 
-  const remove = useMutation({
-    mutationFn: () => deleteProject(project.id),
-    onSuccess: () => {
-      toast.success("项目已删除");
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
-      navigate("/console/projects");
+  const remove = useCommand(removeProjectCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Project deleted");
+        navigate({ to: "/console/projects" });
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -256,16 +269,17 @@ function DangerZonePanel({
     <Card className="border-destructive/40 p-5">
       <h3 className="text-sm font-semibold text-destructive">Danger Zone</h3>
       <p className="mt-1 text-xs text-muted-foreground">
-        删除项目将永久移除该项目及其全部数据（数据库、存储元数据、函数、账本等），
-        此操作不可撤销。仅平台管理员（owner/admin）可执行。
+        Deleting a project permanently removes the project and all of its data
+        (databases, storage metadata, functions, ledgers, etc.). This action
+        cannot be undone. Only platform admins (owner/admin) can perform it.
       </p>
       <div className="mt-4">
         {editable && (
           <DeleteButton
-            label="删除项目"
-            description="将永久删除该项目及其全部数据（数据库、存储元数据、函数、账本等），此操作不可撤销。"
-            onConfirm={() => remove.mutate()}
-            loading={remove.isPending}
+            label="Delete Project"
+            description="This will permanently delete the project and all of its data (databases, storage metadata, functions, ledgers, etc.). This action cannot be undone."
+            onConfirm={() => remove.mutate({ id: project.id })}
+            loading={remove.pending}
           />
         )}
       </div>
@@ -274,9 +288,9 @@ function DangerZonePanel({
 }
 
 const REGISTRATION_POLICIES = [
-  { value: "open", label: "开放注册（open）", hint: "任何人对本项目网关自助注册（默认，现状）" },
-  { value: "invite_only", label: "邀请制（invite_only）", hint: "仅凭有效邀请码注册" },
-  { value: "closed", label: "关闭注册（closed）", hint: "一律拒绝（403 registration_closed）" },
+  { value: "open", label: "Open sign-up (open)", hint: "Anyone can self-register via this project's gateway (default, current behavior)" },
+  { value: "invite_only", label: "Invite-only (invite_only)", hint: "Registration requires a valid invite code" },
+  { value: "closed", label: "Closed (closed)", hint: "Always reject (403 registration_closed)" },
 ];
 
 // RegistrationPolicySection 注册策略切换（T-03）：owner/admin 即改即存。
@@ -287,34 +301,36 @@ function RegistrationPolicySection({
   project: Project;
   editable: boolean;
 }) {
-  const queryClient = useQueryClient();
   const policy = project.registration_policy || "open";
 
-  const save = useMutation({
-    mutationFn: (next: string) =>
-      updateProject(project.id, { registration_policy: next }),
-    onSuccess: () => {
-      toast.success("注册策略已更新");
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+  const save = useCommand(updateProjectCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Registration policy updated");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
   return (
     <Card className="p-5">
-      <h3 className="text-sm font-semibold">注册策略</h3>
+      <h3 className="text-sm font-semibold">Registration Policy</h3>
       <p className="mt-1 text-xs text-muted-foreground">
-        控制本项目网关 account.signUp 的准入语义（T-03）。
+        Controls who can sign up through this project's gateway via account.signUp (T-03).
       </p>
       <div className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-center">
         <Select
           value={policy}
-          disabled={!editable || save.isPending}
+          disabled={!editable || save.pending}
           onValueChange={(v) => {
-            if (v !== policy) save.mutate(v);
+            if (v !== policy) save.mutate({ id: project.id, registration_policy: v });
           }}
         >
           <SelectTrigger className="w-full sm:w-72">
-            <SelectValue placeholder="选择注册策略" />
+            <SelectValue placeholder="Select a registration policy" />
           </SelectTrigger>
           <SelectContent>
             {REGISTRATION_POLICIES.map((p) => (
@@ -343,23 +359,25 @@ function RedirectAllowlistSection({
   project: Project;
   editable: boolean;
 }) {
-  const queryClient = useQueryClient();
   const [rows, setRows] = useState<string[]>(
     () => project.oauth_allowed_redirect_urls ?? []
   );
   const [dirty, setDirty] = useState(false);
 
-  const save = useMutation({
-    mutationFn: (urls: string[]) =>
-      updateOAuthRedirectAllowlist(project.id, urls),
-    onSuccess: (p) => {
-      const next = p.oauth_allowed_redirect_urls ?? [];
-      toast.success(
-        next.length ? "重定向白名单已更新" : "重定向白名单已清空，回落默认白名单"
-      );
-      setRows(next);
-      setDirty(false);
-      queryClient.invalidateQueries({ queryKey: ["projects"] });
+  const save = useCommand(updateOAuthAllowlistCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        const next = result.payload.oauth_allowed_redirect_urls ?? [];
+        toast.success(
+          next.length ? "Redirect allowlist updated" : "Redirect allowlist cleared, falling back to the default allowlist"
+        );
+        setRows(next);
+        setDirty(false);
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -374,24 +392,26 @@ function RedirectAllowlistSection({
         ok = false;
       }
       if (!ok) {
-        toast.error(`无效的白名单条目：${u}（须为 http/https 绝对地址）`);
+        toast.error(`Invalid allowlist entry: ${u} (must be an absolute http/https URL)`);
         return;
       }
     }
-    save.mutate(urls);
+    save.mutate({ id: project.id, urls });
   };
 
   return (
     <Card className="p-5">
       <h3 className="text-sm font-semibold">Redirect Allowlist</h3>
       <p className="mt-1 text-xs text-muted-foreground">
-        重定向白名单：OAuth2 登录、魔法链接、恢复、验证等重定向流的允许落点；
-        未配置时回落默认白名单（localhost 系列 + 本站 origin）。条目按协议+主机匹配，可含路径前缀。
+        Redirect allowlist: allowed targets for OAuth2 sign-in, magic link, recovery,
+        and verification redirect flows; falls back to the default allowlist (localhost
+        ranges + this site's origin) when unset. Entries match by protocol + host,
+        optionally with a path prefix.
       </p>
       {!editable ? (
         <div className="mt-4 space-y-1.5">
           {(project.oauth_allowed_redirect_urls ?? []).length === 0 ? (
-            <p className="text-xs text-muted-foreground">未配置（使用默认白名单）。</p>
+            <p className="text-xs text-muted-foreground">Not configured (using the default allowlist).</p>
           ) : (
             (project.oauth_allowed_redirect_urls ?? []).map((u) => (
               <code key={u} className="block rounded-md border px-3 py-1.5 font-mono text-xs break-all">
@@ -413,7 +433,7 @@ function RedirectAllowlistSection({
                   }}
                   placeholder="https://app.example.com"
                   className="font-mono text-xs"
-                  disabled={save.isPending}
+                  disabled={save.pending}
                 />
                 <Button
                   size="sm"
@@ -422,7 +442,7 @@ function RedirectAllowlistSection({
                     setRows(rows.filter((_, j) => j !== i));
                     setDirty(true);
                   }}
-                  disabled={save.isPending}
+                  disabled={save.pending}
                 >
                   <Trash2 className="h-3.5 w-3.5" />
                 </Button>
@@ -430,7 +450,7 @@ function RedirectAllowlistSection({
             ))}
             {rows.length === 0 && (
               <p className="text-xs text-muted-foreground">
-                暂无条目：保存空列表即回落默认白名单。
+                No entries yet: saving an empty list falls back to the default allowlist.
               </p>
             )}
           </div>
@@ -442,13 +462,13 @@ function RedirectAllowlistSection({
                 setRows([...rows, ""]);
                 setDirty(true);
               }}
-              disabled={save.isPending || rows.length >= 100}
+              disabled={save.pending || rows.length >= 100}
             >
               <Plus className="h-3.5 w-3.5 mr-1" />
-              添加条目
+              Add Entry
             </Button>
-            <Button size="sm" onClick={onSave} disabled={save.isPending || !dirty}>
-              {save.isPending ? "保存中…" : "保存"}
+            <Button size="sm" onClick={onSave} disabled={save.pending || !dirty}>
+              {save.pending ? "Saving…" : "Save"}
             </Button>
           </div>
         </>
@@ -466,23 +486,28 @@ function InviteCodesSection({
   projectId: string;
   editable: boolean;
 }) {
-  const queryClient = useQueryClient();
   const [createOpen, setCreateOpen] = useState(false);
   const paging = useServerPaging();
 
-  const { data, isLoading } = useQuery({
-    queryKey: ["invite-codes", projectId, paging.pageSize, paging.pageToken],
-    queryFn: () =>
-      listInviteCodes(projectId, { pageSize: paging.pageSize, pageToken: paging.pageToken }),
-    placeholderData: (prev) => prev,
+  // 分页子列表换轨 useCollectionData（子视图 kit 化批）：projectId 进 kit 键
+  // scope，useServerPaging 游标进 window；keepPrevious 缺省 true = 旧
+  // placeholderData 语义（零代码）。建删命令的失效声明打在同一 kit 键上。
+  const codesList = useCollectionData(inviteCodesResource, {
+    scope: { projectId },
+    window: { size: paging.pageSize, cursor: paging.pageToken || undefined },
   });
-  const codes = data?.rows ?? [];
+  const codes = codesList.rows;
+  const isLoading = codesList.status === "loading";
 
-  const remove = useMutation({
-    mutationFn: (id: string) => deleteInviteCode(projectId, id),
-    onSuccess: () => {
-      toast.success("邀请码已吊销");
-      queryClient.invalidateQueries({ queryKey: ["invite-codes", projectId] });
+  const remove = useCommand(removeInviteCodeCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Invite code revoked");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -490,25 +515,25 @@ function InviteCodesSection({
     <Card className="p-5">
       <div className="flex items-center justify-between">
         <div>
-          <h3 className="text-sm font-semibold">邀请码</h3>
+          <h3 className="text-sm font-semibold">Invite Codes</h3>
           <p className="mt-1 text-xs text-muted-foreground">
-            邀请制注册的准入凭证；一次性/限次/可过期/可吊销。
+            Credentials for invite-only sign-up; single-use / limited-use / expirable / revocable.
           </p>
         </div>
         {editable && (
           <Button size="sm" onClick={() => setCreateOpen(true)}>
             <Plus className="h-4 w-4 mr-1" />
-            生成邀请码
+            Generate Invite Code
           </Button>
         )}
       </div>
       <div className="mt-4 space-y-2">
         {isLoading ? (
-          <p className="text-xs text-muted-foreground">加载中…</p>
+          <p className="text-xs text-muted-foreground">Loading…</p>
         ) : codes.length === 0 ? (
-          <p className="text-xs text-muted-foreground">暂无邀请码。</p>
+          <p className="text-xs text-muted-foreground">No invite codes yet.</p>
         ) : (
-          codes.map((c) => <InviteCodeRow key={c.id} code={c} onRevoke={() => remove.mutate(c.id)} canRevoke={editable} />)
+          codes.map((c) => <InviteCodeRow key={c.id} code={c} onRevoke={() => remove.mutate({ projectId, id: c.id })} canRevoke={editable} />)
         )}
       </div>
       {!isLoading && (codes.length > 0 || paging.hasPrev) && (
@@ -517,9 +542,9 @@ function InviteCodesSection({
           pageSize={paging.pageSize}
           rowCount={codes.length}
           hasPrev={paging.hasPrev}
-          hasNext={!!data?.nextPageToken}
+          hasNext={!!codesList.segment?.nextCursor}
           onPrev={paging.goPrev}
-          onNext={() => paging.goNext(data?.nextPageToken)}
+          onNext={() => paging.goNext(codesList.segment?.nextCursor)}
           onPageSizeChange={paging.setPageSize}
         />
       )}
@@ -548,13 +573,13 @@ function InviteCodeRow({
     <div className="flex flex-wrap items-center gap-x-4 gap-y-1 rounded-md border px-3 py-2">
       <code className="font-mono text-xs break-all">{code.code}</code>
       <Badge variant={dead ? "secondary" : "default"}>
-        {code.revoked ? "已吊销" : exhausted ? "已用尽" : expired ? "已过期" : "有效"}
+        {code.revoked ? "Revoked" : exhausted ? "Exhausted" : expired ? "Expired" : "Active"}
       </Badge>
       <span className="text-xs text-muted-foreground">
-        {code.used_count}/{code.max_uses} 次
+        {code.used_count}/{code.max_uses} uses
       </span>
       <span className="text-xs text-muted-foreground">
-        {code.expire_at ? `过期 ${formatDateTime(code.expire_at, tz)}` : "永不过期"}
+        {code.expire_at ? `Expires ${formatDateTime(code.expire_at, tz)}` : "Never expires"}
       </span>
       <div className="ml-auto flex gap-2">
         <Button
@@ -562,16 +587,16 @@ function InviteCodeRow({
           variant="outline"
           onClick={() => {
             navigator.clipboard.writeText(code.code);
-            toast.success("邀请码已复制");
+            toast.success("Invite code copied");
           }}
         >
           <Copy className="h-3.5 w-3.5 mr-1" />
-          复制
+          Copy
         </Button>
         {canRevoke && !code.revoked && (
           <Button size="sm" variant="outline" onClick={onRevoke}>
             <Trash2 className="h-3.5 w-3.5 mr-1" />
-            吊销
+            Revoke
           </Button>
         )}
       </div>
@@ -588,22 +613,21 @@ function InviteCodeCreateDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }) {
-  const queryClient = useQueryClient();
   const [maxUses, setMaxUses] = useState("1");
   const [unlimited, setUnlimited] = useState(false);
   const [expireAt, setExpireAt] = useState("");
   const [created, setCreated] = useState<InviteCode | null>(null);
 
-  const create = useMutation({
-    mutationFn: () => {
-      const input: { max_uses?: number; expire_at?: string } = {};
-      if (!unlimited) input.max_uses = Math.max(1, parseInt(maxUses, 10) || 1);
-      if (expireAt) input.expire_at = new Date(expireAt).toISOString();
-      return createInviteCode(projectId, input);
-    },
-    onSuccess: (code) => {
-      setCreated(code);
-      queryClient.invalidateQueries({ queryKey: ["invite-codes", projectId] });
+  // 提交收敛在 run 内（maxUses/expireAt 展示形→提交形）
+  const create = useCommand(createInviteCodeCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        setCreated(result.payload);
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -621,8 +645,8 @@ function InviteCodeCreateDialog({
     <Dialog open={open} onOpenChange={close}>
       <DialogContent className="sm:max-w-md">
         <DialogHeader>
-          <DialogTitle>生成邀请码</DialogTitle>
-          <DialogDescription>邀请码明文仅创建时完整显示一次。</DialogDescription>
+          <DialogTitle>Generate Invite Code</DialogTitle>
+          <DialogDescription>The invite code is shown in full only once, at creation time.</DialogDescription>
         </DialogHeader>
         {created ? (
           <div className="space-y-4">
@@ -633,15 +657,15 @@ function InviteCodeCreateDialog({
                 variant="secondary"
                 onClick={() => {
                   navigator.clipboard.writeText(created.code);
-                  toast.success("邀请码已复制");
+                  toast.success("Invite code copied");
                 }}
               >
                 <Copy className="h-3.5 w-3.5 mr-1" />
-                复制
+                Copy
               </Button>
             </div>
             <div className="flex justify-end">
-              <Button onClick={() => close(false)}>完成</Button>
+              <Button onClick={() => close(false)}>Done</Button>
             </div>
           </div>
         ) : (
@@ -649,7 +673,11 @@ function InviteCodeCreateDialog({
             className="space-y-4"
             onSubmit={(e) => {
               e.preventDefault();
-              create.mutate();
+              create.mutate({
+        projectId,
+        ...(unlimited ? {} : { maxUses: Math.max(1, parseInt(maxUses, 10) || 1) }),
+        ...(expireAt ? { expireAt } : {}),
+      });
             }}
           >
             <div className="flex items-center gap-2">
@@ -659,12 +687,12 @@ function InviteCodeCreateDialog({
                 onChange={(e) => setUnlimited(e.target.checked)}
               />
               <Label htmlFor="invite-unlimited" className="font-normal">
-                不限次数
+                Unlimited uses
               </Label>
             </div>
             {!unlimited && (
               <div className="space-y-1.5">
-                <Label htmlFor="invite-max-uses">最大使用次数</Label>
+                <Label htmlFor="invite-max-uses">Max uses</Label>
                 <Input
                   id="invite-max-uses"
                   type="number"
@@ -676,20 +704,19 @@ function InviteCodeCreateDialog({
               </div>
             )}
             <div className="space-y-1.5">
-              <Label htmlFor="invite-expire">过期时间（留空 = 永不过期）</Label>
-              <Input
+              <Label htmlFor="invite-expire">Expiry (leave empty = never expires)</Label>
+              <DateTimePicker
                 id="invite-expire"
-                type="datetime-local"
                 value={expireAt}
-                onChange={(e) => setExpireAt(e.target.value)}
+                onChange={setExpireAt}
               />
             </div>
             <div className="flex justify-end gap-2">
               <Button type="button" variant="outline" onClick={() => close(false)}>
-                取消
+                Cancel
               </Button>
-              <Button type="submit" disabled={create.isPending}>
-                {create.isPending ? "生成中…" : "生成"}
+              <Button type="submit" disabled={create.pending}>
+                {create.pending ? "Generating…" : "Generate"}
               </Button>
             </div>
           </form>
@@ -702,7 +729,6 @@ function InviteCodeCreateDialog({
 function OAuthProvidersPanel() {
   const { projectId } = useAuth();
   const { role } = useAdminRole();
-  const queryClient = useQueryClient();
   const [selectedProvider, setSelectedProvider] = useState<string>("google");
   const [enabled, setEnabled] = useState(true);
   const [clientId, setClientId] = useState("");
@@ -711,29 +737,43 @@ function OAuthProvidersPanel() {
   const platformAdmin = isPlatformAdmin(role);
 
   const oauthPaging = useServerPaging();
-  const { data: providersData, isLoading } = useQuery({
-    queryKey: ["oauth-providers", projectId, oauthPaging.pageSize, oauthPaging.pageToken],
-    queryFn: () =>
-      listOAuthProviders({ pageSize: oauthPaging.pageSize, pageToken: oauthPaging.pageToken }),
+  // 分页子列表换轨 useCollectionData（子视图 kit 化批）：projectId 进 kit 键
+  // scope，分页游标进 window；keepPrevious 缺省 true = 旧 placeholderData 语义。
+  // upsert/remove 命令的失效声明打在同一 kit 键上（命令 scope 显式传同源）。
+  const providersList = useCollectionData(oauthProvidersResource, {
+    scope: { projectId: projectId ?? undefined },
+    window: { size: oauthPaging.pageSize, cursor: oauthPaging.pageToken || undefined },
     enabled: !!projectId,
-    placeholderData: (prev) => prev,
   });
-  const providers = providersData?.rows ?? [];
+  const providers = providersList.rows;
+  const isLoading = providersList.status === "loading";
 
-  const save = useMutation({
-    mutationFn: upsertOAuthProvider,
-    onSuccess: () => {
-      toast.success("OAuth 配置已保存");
-      setClientSecret("");
-      queryClient.invalidateQueries({ queryKey: ["oauth-providers"] });
+  // 命令 scope 显式传（projectId 在环境上下文不在 input——失效匹配与列表键
+  // 同源相交，half-scope 裁决 SKILL §12.12）。
+  const save = useCommand(upsertOAuthProviderCommand, {
+    scope: { projectId: projectId ?? undefined },
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("OAuth configuration saved");
+        setClientSecret("");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const remove = useMutation({
-    mutationFn: deleteOAuthProvider,
-    onSuccess: () => {
-      toast.success("OAuth 配置已删除");
-      queryClient.invalidateQueries({ queryKey: ["oauth-providers"] });
+  const remove = useCommand(removeOAuthProviderCommand, {
+    scope: { projectId: projectId ?? undefined },
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("OAuth configuration deleted");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -757,7 +797,7 @@ function OAuthProvidersPanel() {
   const onSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!projectId) {
-      toast.error("请先选择项目");
+      toast.error("Select a project first");
       return;
     }
     const scopes = scopesText
@@ -775,7 +815,7 @@ function OAuthProvidersPanel() {
 
   if (!projectId) {
     return (
-      <p className="text-sm text-muted-foreground">请先在侧边栏选择一个项目。</p>
+      <p className="text-sm text-muted-foreground">Select a project in the sidebar first.</p>
     );
   }
 
@@ -807,7 +847,7 @@ function OAuthProvidersPanel() {
             checked={enabled}
             onChange={(e) => setEnabled(e.target.checked)}
           />
-          <Label htmlFor="enabled">启用</Label>
+          <Label htmlFor="enabled">Enabled</Label>
         </div>
 
         <div className="space-y-2">
@@ -825,7 +865,7 @@ function OAuthProvidersPanel() {
             Client Secret / AppSecret
             {providers.find((p) => p.provider === selectedProvider)?.has_client_secret ? (
               <span className="text-muted-foreground font-normal ml-2">
-                （留空则保留原值）
+                (leave empty to keep the current value)
               </span>
             ) : null}
           </Label>
@@ -834,12 +874,12 @@ function OAuthProvidersPanel() {
             type="password"
             value={clientSecret}
             onChange={(e) => setClientSecret(e.target.value)}
-            placeholder="首次配置必填"
+            placeholder="Required for first-time setup"
           />
         </div>
 
         <div className="space-y-2">
-          <Label htmlFor="scopes">Scopes（逗号分隔，微信可留空）</Label>
+          <Label htmlFor="scopes">Scopes (comma-separated, may be empty for WeChat)</Label>
           <Input
             id="scopes"
             value={scopesText}
@@ -848,23 +888,23 @@ function OAuthProvidersPanel() {
         </div>
 
         <p className="text-xs text-muted-foreground">
-          回调地址：
+          Callback URL:
           <code className="ml-1 rounded bg-muted px-1 py-0.5">
             {oauthCallbackURL(selectedProvider)}
           </code>
         </p>
 
-        <Button type="submit" disabled={!platformAdmin || save.isPending}>
-          {save.isPending ? "保存中…" : "保存配置"}
+        <Button type="submit" disabled={!platformAdmin || save.pending}>
+          {save.pending ? "Saving…" : "Save Configuration"}
         </Button>
       </form>
 
       <div className="space-y-3">
-        <h3 className="text-sm font-medium">已配置</h3>
+        <h3 className="text-sm font-medium">Configured</h3>
         {isLoading ? (
-          <p className="text-sm text-muted-foreground">加载中…</p>
+          <p className="text-sm text-muted-foreground">Loading…</p>
         ) : providers.length === 0 ? (
-          <p className="text-sm text-muted-foreground">暂无 OAuth 配置</p>
+          <p className="text-sm text-muted-foreground">No OAuth configuration yet</p>
         ) : (
           providers.map((p) => (
             <ProviderCard
@@ -872,8 +912,8 @@ function OAuthProvidersPanel() {
               provider={p}
               readonly={!platformAdmin}
               onEdit={() => loadProvider(p.provider)}
-              onDelete={() => remove.mutate(p.provider)}
-              deleting={remove.isPending}
+              onDelete={() => remove.mutate({ provider: p.provider })}
+              deleting={remove.pending}
             />
           ))
         )}
@@ -883,9 +923,9 @@ function OAuthProvidersPanel() {
             pageSize={oauthPaging.pageSize}
             rowCount={providers.length}
             hasPrev={oauthPaging.hasPrev}
-            hasNext={!!providersData?.nextPageToken}
+            hasNext={!!providersList.segment?.nextCursor}
             onPrev={oauthPaging.goPrev}
-            onNext={() => oauthPaging.goNext(providersData?.nextPageToken)}
+            onNext={() => oauthPaging.goNext(providersList.segment?.nextCursor)}
             onPageSizeChange={oauthPaging.setPageSize}
           />
         )}
@@ -924,7 +964,7 @@ function ProviderCard({
       </p>
       <div className="flex gap-2">
         <Button type="button" variant="outline" size="sm" onClick={onEdit} disabled={readonly}>
-          编辑
+          Edit
         </Button>
         {!readonly && (
           <Button
@@ -947,31 +987,31 @@ function MessagingPanel() {
   return (
     <Card className="p-5 space-y-4 text-sm">
       <p className="text-muted-foreground">
-        Email OTP 与 SMS OTP 目前使用<strong className="text-foreground">平台级</strong>
-        配置（环境变量 / <code className="rounded bg-muted px-1">configs/config.yaml</code>
-        ），项目级 SMTP 将在后续版本支持。
+        Email OTP and SMS OTP currently use<strong className="text-foreground"> platform-level </strong>
+        configuration (environment variables / <code className="rounded bg-muted px-1">configs/config.yaml</code>
+        ); project-level SMTP will be supported in a future release.
       </p>
       <div className="space-y-2">
-        <h3 className="font-medium">Email OTP（SMTP）</h3>
+        <h3 className="font-medium">Email OTP (SMTP)</h3>
         <ul className="list-disc pl-5 text-muted-foreground space-y-1">
           <li>
             <code>TORCHWOOD_MESSAGING_SMTP_HOST</code> / <code>PORT</code> /{" "}
             <code>USERNAME</code> / <code>PASSWORD</code>
           </li>
           <li>
-            开发模式：<code>TORCHWOOD_MESSAGING_DEV_LOG_OTP=true</code> 将验证码写入服务日志
+            Dev mode: <code>TORCHWOOD_MESSAGING_DEV_LOG_OTP=true</code> writes the OTP to the server log
           </li>
         </ul>
       </div>
       <div className="space-y-2">
-        <h3 className="font-medium">SMS OTP（Twilio）</h3>
+        <h3 className="font-medium">SMS OTP (Twilio)</h3>
         <ul className="list-disc pl-5 text-muted-foreground space-y-1">
           <li>
             <code>TORCHWOOD_MESSAGING_SMS_TWILIO_ACCOUNT_SID</code> /{" "}
             <code>AUTH_TOKEN</code> / <code>FROM</code>
           </li>
           <li>
-            开发模式：<code>TORCHWOOD_MESSAGING_DEV_LOG_SMS=true</code>
+            Dev mode: <code>TORCHWOOD_MESSAGING_DEV_LOG_SMS=true</code>
           </li>
         </ul>
       </div>

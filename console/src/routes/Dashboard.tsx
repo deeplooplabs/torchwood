@@ -1,47 +1,19 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "react-router-dom";
+import { useCollectionData } from "@lynxland/uikit-core";
+import { Link } from "@tanstack/react-router";
 import { ArrowRight, FolderKanban, FolderPlus } from "lucide-react";
-import { listProjects } from "@/api/projects";
-import { listAPIKeys } from "@/api/apiKeys";
-import { listBuckets } from "@/api/storage";
-import { listDatabases } from "@/api/databases";
 import { getCurrentAdmin } from "@/api/admins";
+import { projectsResource } from "@/kit/projects";
+import { apiKeysResource } from "@/kit/apiKeys";
+import { bucketsResource } from "@/kit/storage";
+import { databasesResource } from "@/kit/databases";
+import { StatCard } from "@/components/kit/values/stat-card";
 import { useAuth } from "@/hooks/useAuth";
 import { useUserTimezone } from "@/hooks/useTimezone";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatDate } from "@/lib/datetime";
-
-function StatCard({
-  label,
-  value,
-  delta,
-  isLoading,
-}: {
-  label: string;
-  value: number;
-  delta?: string;
-  isLoading?: boolean;
-}) {
-  return (
-    <div className="flex min-h-[140px] flex-col justify-between rounded-xl border bg-background p-5">
-      <span className="text-xs uppercase tracking-wider text-muted-foreground">
-        {label}
-      </span>
-      <div className="flex flex-col gap-1">
-        {isLoading ? (
-          <Skeleton className="h-9 w-16" />
-        ) : (
-          <span className="text-3xl font-semibold tabular-nums tracking-tight">
-            {value}
-          </span>
-        )}
-        {delta && <span className="text-xs text-muted-foreground">{delta}</span>}
-      </div>
-    </div>
-  );
-}
 
 export function Dashboard() {
   const { projectId } = useAuth();
@@ -54,42 +26,39 @@ export function Dashboard() {
     staleTime: 60_000,
   });
 
-  const { data, isLoading: projectsLoading } = useQuery({
-    queryKey: ["projects"],
-    queryFn: () => listProjects({ pageSize: 100 }),
-  });
-  const projects = data?.rows ?? [];
+  // 数据面 = kit 资源伴读绑定（useCollectionData 零 URL 形态——命令失效
+  // 自动覆盖 kit 键）；统计口径 = 单页上限 100 计数（keyset 无总数，同旧页）。
+  // keepPrevious: false 与原 useQuery 行为等价（项目切换回 skeleton 非旧数据）。
+  const projects = useCollectionData(projectsResource, { size: 100, keepPrevious: false });
 
   const selectedProjectId = projectId || "";
-  const activeProject = projects.find((p) => p.id === selectedProjectId);
+  const activeProject = projects.rows.find((p) => p.id === selectedProjectId);
 
-  const { data: apiKeyPage } = useQuery({
-    queryKey: ["api-keys", selectedProjectId],
-    queryFn: () => listAPIKeys({ pageSize: 100 }),
+  const apiKeys = useCollectionData(apiKeysResource, {
+    scope: { projectId: selectedProjectId },
+    size: 100,
     enabled: !!selectedProjectId,
+    keepPrevious: false,
   });
-  const apiKeys = apiKeyPage?.rows ?? [];
-
-  const { data: bucketPage } = useQuery({
-    queryKey: ["buckets", selectedProjectId],
-    queryFn: () => listBuckets({ pageSize: 100 }),
+  const buckets = useCollectionData(bucketsResource, {
+    scope: { projectId: selectedProjectId },
+    size: 100,
     enabled: !!selectedProjectId,
+    keepPrevious: false,
   });
-  const buckets = bucketPage?.rows ?? [];
-
   // keyset 分页下拿不到总数；统计卡取上限一页（100）计数，超出封顶。
-  const { data: dbPage } = useQuery({
-    queryKey: ["databases", selectedProjectId, 100],
-    queryFn: () => listDatabases({ pageSize: 100 }),
+  const databases = useCollectionData(databasesResource, {
+    scope: { projectId: selectedProjectId },
+    size: 100,
     enabled: !!selectedProjectId,
+    keepPrevious: false,
   });
-  const databases = dbPage?.rows ?? [];
 
-  const enabledKeys = apiKeys.filter((k) => k.enabled).length;
-  const publicBuckets = buckets.filter((b) => b.public).length;
+  const enabledKeys = apiKeys.rows.filter((k) => k.enabled).length;
+  const publicBuckets = buckets.rows.filter((b) => b.public).length;
   const localPart = me?.email?.split("@")[0] ?? "";
   const displayName = localPart ? localPart.charAt(0).toUpperCase() + localPart.slice(1) : "";
-  const recentProjects = [...projects]
+  const recentProjects = [...projects.rows]
     .sort((a, b) => (b.created_at ?? "").localeCompare(a.created_at ?? ""))
     .slice(0, 6);
   const projectScope = activeProject ? `in ${activeProject.name}` : "no active project";
@@ -111,20 +80,19 @@ export function Dashboard() {
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard
           label="Projects"
-          value={projects.length}
-          delta={activeProject ? `active: ${activeProject.name}` : "no active project"}
-          isLoading={projectsLoading}
+          value={projects.status === "loading" ? <Skeleton className="h-9 w-16" /> : projects.rows.length}
+          hint={activeProject ? `active: ${activeProject.name}` : "no active project"}
         />
-        <StatCard label="Databases" value={databases.length} delta={projectScope} />
+        <StatCard label="Databases" value={databases.rows.length} hint={projectScope} />
         <StatCard
           label="Buckets"
-          value={buckets.length}
-          delta={`${publicBuckets} public · ${projectScope}`}
+          value={buckets.rows.length}
+          hint={`${publicBuckets} public · ${projectScope}`}
         />
         <StatCard
           label="API Keys"
-          value={apiKeys.length}
-          delta={`${enabledKeys} enabled · ${projectScope}`}
+          value={apiKeys.rows.length}
+          hint={`${enabledKeys} enabled · ${projectScope}`}
         />
       </div>
 
@@ -141,7 +109,7 @@ export function Dashboard() {
             view all →
           </Link>
         </div>
-        {projectsLoading ? (
+        {projects.status === "loading" ? (
           <div className="space-y-3 p-5">
             <Skeleton className="h-10 w-full" />
             <Skeleton className="h-10 w-full" />
@@ -157,7 +125,7 @@ export function Dashboard() {
             {recentProjects.map((project) => (
               <li key={project.id}>
                 <Link
-                  to={`/console/projects/${project.id}`}
+                  to="/console/projects/$id" params={{ id: project.id }}
                   className="group flex items-center gap-4 px-5 py-4 transition-colors hover:bg-muted/40"
                 >
                   <span className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-xs font-medium text-muted-foreground">

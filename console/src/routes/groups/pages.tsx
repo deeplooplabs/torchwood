@@ -1,29 +1,48 @@
-import { useCallback, useEffect, useState } from "react";
-import { Link, useNavigate, useParams } from "react-router-dom";
-import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { Link, useNavigate, useParams } from "@tanstack/react-router";
+import { useQueryClient } from "@tanstack/react-query";
+import {
+  invalidateAfterCommand,
+  useCollection,
+  useCollectionData,
+  useCommand,
+  useRecord,
+} from "@lynxland/uikit-core";
 import { useUserTimezone } from "@/hooks/useTimezone";
 import { formatDateTime } from "@/lib/datetime";
 import { toast } from "sonner";
 import { Plus, Settings2, UserPlus } from "lucide-react";
+import type { LegacyColumnDef } from "@tanstack/react-table/legacy";
 import {
-  listGroups,
-  getGroup,
-  createGroup,
   deleteGroup,
-  listMemberships,
-  createMembership,
-  updateMembership,
-  updateMembershipStatus,
   deleteMembership,
-  getGroupPrefs,
-  updateGroupPrefs,
   type Group,
   type Membership,
 } from "@/api/groups";
-import { useAuth } from "@/hooks/useAuth";
+import {
+  groupPrefsResource,
+  groupsResource,
+  groupsSearch,
+  groupsCollectionKey,
+  membershipsResource,
+  createGroupCommand,
+  removeGroupCommand,
+  updateGroupPrefsCommand,
+  addGroupMemberCommand,
+  setGroupMemberRoleCommand,
+  setGroupMemberStatusCommand,
+  removeGroupMemberCommand,
+} from "@/kit/groups";
+import { describeApiError } from "@/kit/errors";
 import { useAdminRole, canWrite } from "@/hooks/useAdminRole";
+import { useAuth } from "@/hooks/useAuth";
 import { ResourceListPage } from "@/components/list/ResourceListPage";
 import { useServerPaging } from "@/hooks/useServerPaging";
+import { PageHeader } from "@/components/PageHeader";
+import { DataTable } from "@/components/kit/query/data-table";
+import { KeysetPagination } from "@/components/kit/query/keyset-pagination";
+import { PAGE_SIZE_OPTIONS } from "@/api/pagination";
+import { ListPage as KitListPage } from "@/components/kit/query/list-page";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -52,9 +71,9 @@ import {
 const MEMBERSHIP_ROLES = ["owner", "admin", "member"] as const;
 
 const STATUS_LABELS: Record<string, string> = {
-  pending: "待处理",
-  accepted: "已通过",
-  rejected: "已拒绝",
+  pending: "Pending",
+  accepted: "Accepted",
+  rejected: "Rejected",
 };
 
 function statusBadge(status: string) {
@@ -63,159 +82,220 @@ function statusBadge(status: string) {
   return <Badge variant={variant}>{STATUS_LABELS[status] ?? status}</Badge>;
 }
 
-const groupColumns = (tz: string): ColumnDef<Group>[] => [
-  {
-    key: "id",
-    header: "ID",
-    className: "font-mono text-xs max-w-[140px] truncate",
-    cell: (t) => t.id,
-  },
-  { key: "name", header: "名称", cell: (t) => t.name },
-  { key: "total", header: "成员数", cell: (t) => String(t.total ?? 0) },
-  {
-    key: "created",
-    header: "创建时间",
-    cell: (t) => formatDateTime(t.created_at, tz),
-  },
-];
-
 export function GroupsListPage() {
-  const { projectId } = useAuth();
   const { role } = useAdminRole();
   const queryClient = useQueryClient();
+  const navigate = useNavigate();
   const tz = useUserTimezone();
   const [bulkDeleting, setBulkDeleting] = useState(false);
+  const [search, setSearch] = useState("");
+  const [selectedIds, setSelectedIds] = useState<ReadonlySet<string>>(new Set());
   const writeable = canWrite(role);
 
-  const paging = useServerPaging();
-  const { data, isLoading } = useQuery({
-    queryKey: ["groups", projectId, paging.pageSize, paging.pageToken],
-    queryFn: () => listGroups({ pageSize: paging.pageSize, pageToken: paging.pageToken }),
-    enabled: !!projectId,
-    placeholderData: (prev) => prev,
+  // 列表 fleet 化（§12.9-2）：游标/页大小进 URL（分页栈 = 浏览器历史；旧页
+  // 无服务端过滤）；页内当前页搜索保持本地态（旧页语义）。
+  // scope/enabled 不再逐处传（§12.10-③）：资源声明了 projectId，Provider 单源 + 未就绪自动停用
+  const list = useCollection(groupsResource, {
+    from: "/console/groups",
+    search: groupsSearch,
   });
-  const groups = data?.rows ?? [];
 
-  const remove = useMutation({
-    mutationFn: (id: string) => deleteGroup(id),
-    onSuccess: () => {
-      toast.success("用户组已删除");
-      queryClient.invalidateQueries({ queryKey: ["groups", projectId] });
+  // 命令接线（§12.3）：toast 单源 onSettled；失效 = kit 键（groups 资源
+  // 缺省同资源全 kind——列表与详情 record 一并刷新）。
+  const remove = useCommand(removeGroupCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Group deleted");
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const getSearchText = useCallback((t: Group) => `${t.id} ${t.name}`, []);
+  const getSearchText = useCallback((t: Group) => `${t.id} ${t.name}`.toLowerCase(), []);
 
-  const handleBulkDelete = async (selected: Group[], clear: () => void) => {
+  const shown =
+    search === ""
+      ? list.rows
+      : list.rows.filter((t) => getSearchText(t).includes(search.toLowerCase()));
+  // 搜索过滤的句柄视图（页面投影——四态/分页以服务端句柄为准，表体吃过滤行）
+  const shownList = useMemo(() => ({ ...list, rows: shown }), [list, shown]);
+
+  const toggleRow = (id: string) =>
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  const toggleAll = (visibleIds: string[]) =>
+    setSelectedIds((prev) =>
+      new Set(visibleIds.length > 0 && visibleIds.every((id) => prev.has(id)) ? [] : visibleIds)
+    );
+  const selectedGroups = list.rows.filter((t) => selectedIds.has(t.id));
+
+  const handleBulkDelete = async () => {
     setBulkDeleting(true);
     try {
       // 单条失败由页面汇总展示，跳过全局 toast 避免刷屏（R11-P2-8）。
       const results = await Promise.allSettled(
-        selected.map((t) => deleteGroup(t.id, { __skipToast: true }))
+        selectedGroups.map((t) => deleteGroup(t.id, { __skipToast: true }))
       );
       const failed = results.filter((r) => r.status === "rejected").length;
       const succeeded = results.length - failed;
       if (failed > 0) {
-        toast.error(`删除完成：成功 ${succeeded} 个，失败 ${failed} 个`);
+        toast.error(`Delete completed: ${succeeded} succeeded, ${failed} failed`);
       } else {
-        toast.success(`已删除 ${selected.length} 个用户组`);
+        toast.success(`Deleted ${selectedGroups.length} groups`);
       }
-      queryClient.invalidateQueries({ queryKey: ["groups", projectId] });
-      clear();
+      void queryClient.invalidateQueries({ queryKey: groupsCollectionKey });
+      setSelectedIds(new Set());
     } finally {
       setBulkDeleting(false);
     }
   };
 
-  return (
-    <ResourceListPage
-      title="Groups"
-      description="管理项目用户组与成员邀请"
-      searchPlaceholder="当前页内搜索用户组名称或 ID..."
-      isLoading={isLoading}
-      items={groups}
-      columns={groupColumns(tz)}
-      getSearchText={getSearchText}
-      serverPaging={{
-        page: paging.page,
-        pageSize: paging.pageSize,
-        hasPrev: paging.hasPrev,
-        hasNext: !!data?.nextPageToken,
-        onPrev: paging.goPrev,
-        onNext: () => paging.goNext(data?.nextPageToken),
-        onPageSizeChange: paging.setPageSize,
-      }}
-      detailPath={(t) => `/console/groups/${t.id}`}
-      toolbarActions={
-        writeable ? (
-          <Button asChild>
-            <Link to="/console/groups/new">
-              <Plus className="h-4 w-4 mr-2" />
-              新建用户组
-            </Link>
-          </Button>
-        ) : undefined
-      }
-      selectionActions={
-        writeable
-          ? (selected, clear) => (
-              <BulkDeleteButton
-                count={selected.length}
-                loading={bulkDeleting}
-                onConfirm={() => handleBulkDelete(selected, clear)}
+  const tableColumns: LegacyColumnDef<Group, unknown>[] = [
+    {
+      id: "id",
+      header: "ID",
+      cell: ({ row }) => (
+        <span className="inline-block max-w-[140px] truncate font-mono text-xs">
+          {row.original.id}
+        </span>
+      ),
+    },
+    { id: "name", header: "Name", cell: ({ row }) => row.original.name },
+    {
+      id: "total",
+      header: "Members",
+      cell: ({ row }) => String(row.original.total ?? 0),
+    },
+    {
+      id: "created",
+      header: "Created",
+      cell: ({ row }) => formatDateTime(row.original.created_at, tz),
+    },
+    ...(writeable
+      ? [
+          {
+            id: "actions",
+            header: "Actions",
+              cell: ({ row }: { row: { original: Group } }) => (
+              <RowDeleteButton
+                onConfirm={() => remove.mutate({ id: row.original.id })}
+                loading={remove.pending}
               />
-            )
-          : undefined
-      }
-      rowActions={
-        writeable
-          ? (t) => (
-              <RowDeleteButton onConfirm={() => remove.mutate(t.id)} loading={remove.isPending} />
-            )
-          : undefined
-      }
-      emptyTitle="暂无用户组"
-      emptyDescription="创建用户组并邀请成员协作"
-      emptyAction={
-        writeable ? (
-          <Button asChild>
-            <Link to="/console/groups/new">新建用户组</Link>
-          </Button>
-        ) : undefined
-      }
-    />
+            ),
+          } satisfies LegacyColumnDef<Group, unknown>,
+        ]
+      : []),
+  ];
+
+  return (
+    <div className="space-y-6">
+      <PageHeader title="Groups" description="Manage project groups and member invitations" />
+
+      <KitListPage
+        list={shownList}
+        toolbar={
+          <div className="flex flex-wrap items-center gap-2 px-4 pb-2 pt-2">
+            <Input
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search group name or ID on this page..."
+              className="h-8 w-56"
+            />
+            {selectedGroups.length > 0 && writeable ? (
+              <BulkDeleteButton
+                count={selectedGroups.length}
+                loading={bulkDeleting}
+                onConfirm={() => void handleBulkDelete()}
+              />
+            ) : null}
+            {writeable ? (
+              <Button size="sm" asChild className="ml-auto">
+                <Link to="/console/groups/new">
+                  <Plus className="h-4 w-4 mr-2" />
+                  New group
+                </Link>
+              </Button>
+            ) : null}
+          </div>
+        }
+        pagination={
+          <div className="px-4 pb-4">
+            <KeysetPagination list={list} pageSizeOptions={PAGE_SIZE_OPTIONS} />
+          </div>
+        }
+        emptyTitle={search !== "" ? "No matching groups" : "No groups yet"}
+        emptyDescription={
+          search !== ""
+            ? "Adjust the search term, or clear it to restore all rows on this page"
+            : "Create groups and invite members to collaborate"
+        }
+        emptyAction={
+          writeable ? (
+            <Button size="sm" asChild>
+              <Link to="/console/groups/new">New group</Link>
+            </Button>
+          ) : undefined
+        }
+      >
+        <div className="px-6 pb-2 pt-2">
+          <DataTable
+            list={shownList}
+            columns={tableColumns}
+            getRowId={(row) => row.id}
+            onRowClick={(t) => navigate({ to: `/console/groups/${t.id}` })}
+            selection={
+              writeable
+                ? {
+                    selectedIds,
+                    onToggle: toggleRow,
+                    onToggleAll: toggleAll,
+                  }
+                : undefined
+            }
+          />
+        </div>
+      </KitListPage>
+    </div>
   );
 }
 
 export function GroupNewPage() {
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
-  const { projectId } = useAuth();
   const { role } = useAdminRole();
   const [name, setName] = useState("");
 
-  const mutation = useMutation({
-    mutationFn: createGroup,
-    onSuccess: (group) => {
-      toast.success("用户组创建成功");
-      queryClient.invalidateQueries({ queryKey: ["groups", projectId] });
-      navigate(`/console/groups/${group.id}`);
+  // 无表单容器（FormPageWrapper 本地态）：结果分支 toast；failure → describeApiError。
+  const create = useCommand(createGroupCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Group created");
+        navigate({ to: `/console/groups/${result.payload.id}` });
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      } else if (result) {
+        toast.error(result.message);
+      }
     },
   });
 
   return (
     <FormPageWrapper
-      title="新建用户组"
+      title="New group"
       backTo="/console/groups"
-      submitLabel="创建"
+      submitLabel="Create"
       onSubmit={(e) => {
         e.preventDefault();
-        mutation.mutate({ name });
+        create.mutate({ name });
       }}
-      loading={mutation.isPending}
+      loading={create.pending}
       submitDisabled={!canWrite(role)}
     >
-      <FormField id="name" label="用户组名称" value={name} onChange={setName} required placeholder="Engineering" />
+      <FormField id="name" label="Group name" value={name} onChange={setName} required placeholder="Engineering" />
     </FormPageWrapper>
   );
 }
@@ -246,27 +326,42 @@ function MembershipRoleSelect({
 }
 
 function GroupPrefsCard({ groupId }: { groupId: string }) {
-  const queryClient = useQueryClient();
   const { role } = useAdminRole();
+  const { projectId } = useAuth();
   const [prefsText, setPrefsText] = useState("{}");
   const writeable = canWrite(role);
 
-  const { data: prefs, isLoading } = useQuery({
-    queryKey: ["groups", groupId, "prefs"],
-    queryFn: () => getGroupPrefs(groupId),
-    enabled: !!groupId,
+  // 偏好详情读换轨 useRecord（子视图 kit 化批）：id 未就绪即停用（与旧
+  // enabled 同义）；prefs 读无 404→null 空态分支（卡片对 !prefs 无消费
+  // 面——失败如实上抛，404→null 会把 "null" 写进 JSON 文本域，见 kit 注）。
+  const prefsRecord = useRecord(groupPrefsResource, {
+    id: groupId,
+    scope: { projectId: projectId ?? undefined, groupId },
   });
+  const prefs = prefsRecord.data;
+  const isLoading = prefsRecord.status === "loading";
 
   useEffect(() => {
     if (prefs !== undefined) setPrefsText(JSON.stringify(prefs));
   }, [prefs]);
 
-  const save = useMutation({
-    mutationFn: (data: Record<string, unknown>) => updateGroupPrefs(groupId, data),
-    onSuccess: (updated) => {
-      toast.success("用户组偏好已保存");
-      setPrefsText(JSON.stringify(updated));
-      queryClient.invalidateQueries({ queryKey: ["groups", groupId, "prefs"] });
+  // 无表单容器（JSON 文本域本地态）：结果分支 toast；failure → describeApiError。
+  // 失效 = descriptor 声明（groups + group-prefs，§12.10-②）；显式全量嵌套
+  // scope——group-prefs 键投影轴含 groupId，缺省 Provider（仅 projectId）
+  // 会 miss。类型执法：声明键未就绪时命令不可达（上方详情 NotFound 兜底），
+  // scope 缺省走 Provider 解析链。
+  const commandScope = projectId ? { projectId, groupId } : undefined;
+  const save = useCommand(updateGroupPrefsCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Group preferences saved");
+        setPrefsText(JSON.stringify(result.payload));
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      } else if (result) {
+        toast.error(result.message);
+      }
     },
   });
 
@@ -275,14 +370,14 @@ function GroupPrefsCard({ groupId }: { groupId: string }) {
     try {
       data = JSON.parse(prefsText);
     } catch {
-      toast.error("JSON 格式无效");
+      toast.error("Invalid JSON");
       return;
     }
     if (data === null || typeof data !== "object" || Array.isArray(data)) {
-      toast.error("必须是 JSON 对象，如 {\"theme\":\"dark\"}");
+      toast.error("Must be a JSON object, e.g. {\"theme\":\"dark\"}");
       return;
     }
-    save.mutate(data as Record<string, unknown>);
+    save.mutate({ id: groupId, prefs: data as Record<string, unknown> });
   };
 
   return (
@@ -290,10 +385,11 @@ function GroupPrefsCard({ groupId }: { groupId: string }) {
       <CardHeader>
         <CardTitle className="flex items-center gap-2 text-base">
           <Settings2 className="h-4 w-4" />
-          用户组偏好
+          Group preferences
         </CardTitle>
         <p className="text-sm text-muted-foreground">
-          以 JSON 对象整体替换用户组偏好（如主题、通知开关等），保存后即时生效。
+          Replaces the group preferences wholesale with a JSON object (theme, notification
+          toggles, etc.). Takes effect immediately after saving.
         </p>
       </CardHeader>
       <CardContent>
@@ -311,8 +407,8 @@ function GroupPrefsCard({ groupId }: { groupId: string }) {
             onChange={setPrefsText}
             placeholder='{"theme":"dark"}'
           />
-          <Button type="submit" disabled={!writeable || isLoading || save.isPending}>
-            {save.isPending ? "保存中..." : "保存"}
+          <Button type="submit" disabled={!writeable || isLoading || save.pending}>
+            {save.pending ? "Saving..." : "Save"}
           </Button>
         </form>
       </CardContent>
@@ -321,11 +417,11 @@ function GroupPrefsCard({ groupId }: { groupId: string }) {
 }
 
 export function GroupDetailPage() {
-  const { id: groupId } = useParams<{ id: string }>();
+  const { id: groupId } = useParams({ strict: false });
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { projectId } = useAuth();
   const { role } = useAdminRole();
+  const { projectId } = useAuth();
   const tz = useUserTimezone();
   const [bulkDeleting, setBulkDeleting] = useState(false);
   const [inviteEmail, setInviteEmail] = useState("");
@@ -334,99 +430,115 @@ export function GroupDetailPage() {
   const [inviteStatus, setInviteStatus] = useState<string>("pending");
   const writeable = canWrite(role);
 
-  const { data: group, isLoading: groupLoading } = useQuery({
-    queryKey: ["groups", groupId],
-    queryFn: () => getGroup(groupId!),
-    enabled: !!groupId,
+  // 详情读换轨 useRecord（子视图 kit 化批）：id 未就绪即停用（与旧 enabled
+  // 同义）；404 → null 走既有 NotFound 分支。
+  const groupRecord = useRecord(groupsResource, {
+    id: groupId ?? undefined,
+    scope: { projectId: projectId ?? undefined },
   });
+  const group = groupRecord.data;
 
+  // 成员列表换轨 useCollectionData（伴读绑定，子视图 kit 化批）：scope 未
+  // 就绪自动停用（旧 enabled 同义）；翻页过渡 keepPrevious 缺省 true（旧
+  // placeholderData 同义，零代码）；行 = .rows、下一页 token = segment.nextCursor。
   const membershipsPaging = useServerPaging();
-  const { data: membershipsData, isLoading: membershipsLoading } = useQuery({
-    queryKey: ["memberships", groupId, membershipsPaging.pageSize, membershipsPaging.pageToken],
-    queryFn: () =>
-      listMemberships(groupId!, {
-        pageSize: membershipsPaging.pageSize,
-        pageToken: membershipsPaging.pageToken,
-      }),
-    enabled: !!groupId,
-    placeholderData: (prev) => prev,
+  const membershipsList = useCollectionData(membershipsResource, {
+    scope: { projectId: projectId ?? undefined, groupId },
+    window: {
+      size: membershipsPaging.pageSize,
+      cursor: membershipsPaging.pageToken || undefined,
+    },
   });
-  const memberships = membershipsData?.rows ?? [];
+  const membershipsData = membershipsList.segment;
+  const memberships = [...membershipsList.rows];
+  const membershipsLoading = membershipsList.status === "loading";
 
-  const invalidateGroup = () => {
-    queryClient.invalidateQueries({ queryKey: ["groups", groupId] });
-    queryClient.invalidateQueries({ queryKey: ["groups", projectId] });
-    queryClient.invalidateQueries({ queryKey: ["memberships", groupId] });
-  };
-
-  const removeGroup = useMutation({
-    mutationFn: (id: string) => deleteGroup(id),
-    onSuccess: () => {
-      toast.success("用户组已删除");
-      queryClient.invalidateQueries({ queryKey: ["groups", projectId] });
-      navigate("/console/groups");
+  // 命令接线（§12.3）：toast 单源 onSettled；无表单容器 → 结果分支 toast。
+  // 失效 = descriptor 声明（§12.10-②）；成员命令族显式全量嵌套 scope——
+  // memberships 键投影轴含 groupId，缺省 Provider（仅 projectId）会 miss。
+  // 类型执法：声明键未就绪时命令不可达（下方详情 NotFound 兜底），scope
+  // 缺省走 Provider 解析链。
+  const commandScope = projectId && groupId ? { projectId, groupId } : undefined;
+  const removeGroup = useCommand(removeGroupCommand, {
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Group deleted");
+        navigate({ to: "/console/groups" });
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const invite = useMutation({
-    mutationFn: () =>
-      createMembership(groupId!, {
-        email: inviteEmail,
-        name: inviteName,
-        roles: [inviteRole],
-        status: inviteStatus,
-      }),
-    onSuccess: () => {
-      toast.success("成员邀请已创建");
-      setInviteEmail("");
-      setInviteName("");
-      setInviteRole("member");
-      setInviteStatus("pending");
-      invalidateGroup();
+  const invite = useCommand(addGroupMemberCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Member invitation created");
+        setInviteEmail("");
+        setInviteName("");
+        setInviteRole("member");
+        setInviteStatus("pending");
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      } else if (result) {
+        toast.error(result.message);
+      }
     },
   });
 
-  const removeMembership = useMutation({
-    mutationFn: (membershipId: string) => deleteMembership(groupId!, membershipId),
-    onSuccess: () => {
-      toast.success("成员已移除");
-      invalidateGroup();
+  const removeMembership = useCommand(removeGroupMemberCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Member removed");
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const setStatus = useMutation({
-    mutationFn: ({ membershipId, status }: { membershipId: string; status: string }) =>
-      updateMembershipStatus(groupId!, membershipId, status),
-    onSuccess: () => {
-      toast.success("成员状态已更新");
-      invalidateGroup();
+  const setStatus = useCommand(setGroupMemberStatusCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Member status updated");
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      } else if (result) {
+        toast.error(result.message);
+      }
     },
   });
 
-  const setRole = useMutation({
-    mutationFn: ({ membershipId, roles }: { membershipId: string; roles: string[] }) =>
-      updateMembership(groupId!, membershipId, { roles }),
-    onSuccess: () => {
-      toast.success("成员角色已更新");
-      invalidateGroup();
+  const setRole = useCommand(setGroupMemberRoleCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Member role updated");
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      } else if (result) {
+        toast.error(result.message);
+      }
     },
   });
 
   const membershipColumns: ColumnDef<Membership>[] = [
     {
       key: "email",
-      header: "邮箱 / 用户",
+      header: "Email / User",
       cell: (m) => m.email || m.user_id || "—",
     },
-    { key: "name", header: "名称", cell: (m) => m.name || "—" },
+    { key: "name", header: "Name", cell: (m) => m.name || "—" },
     {
       key: "roles",
-      header: "角色",
+      header: "Role",
       cell: (m) =>
         writeable ? (
           <Select
             value={m.roles?.[0] ?? "member"}
-            onValueChange={(role) => setRole.mutate({ membershipId: m.id, roles: [role] })}
+            onValueChange={(role) => setRole.mutate({ groupId: groupId!, membershipId: m.id, roles: [role] })}
           >
             <SelectTrigger className="h-8 w-[108px]">
               <SelectValue />
@@ -445,14 +557,14 @@ export function GroupDetailPage() {
     },
     {
       key: "status",
-      header: "状态",
+      header: "Status",
       cell: (m) =>
         writeable && m.status === "pending" ? (
           <Select
             value={m.status}
             onValueChange={(status) => {
               if (status === "pending") return;
-              setStatus.mutate({ membershipId: m.id, status });
+              setStatus.mutate({ groupId: groupId!, membershipId: m.id, status });
             }}
           >
             <SelectTrigger className="h-8 w-[108px]">
@@ -470,7 +582,7 @@ export function GroupDetailPage() {
     },
     {
       key: "joined",
-      header: "加入时间",
+      header: "Joined",
       cell: (m) => formatDateTime(m.joined_at, tz),
     },
   ];
@@ -490,31 +602,37 @@ export function GroupDetailPage() {
       const failed = results.filter((r) => r.status === "rejected").length;
       const succeeded = results.length - failed;
       if (failed > 0) {
-        toast.error(`移除完成：成功 ${succeeded} 个，失败 ${failed} 个`);
+        toast.error(`Removal completed: ${succeeded} succeeded, ${failed} failed`);
       } else {
-        toast.success(`已移除 ${selected.length} 个成员`);
+        toast.success(`Removed ${selected.length} members`);
       }
-      invalidateGroup();
+      // 直调批量路径无命令容器：复用 removeMember 命令的失效声明（§12.10-②
+      // ——kit groups/memberships 键自动刷新详情与成员列表；旧手动桥
+      // invalidateGroup 已退役）。scope 传全量嵌套对象（与成员命令绑定同形）。
+      invalidateAfterCommand(queryClient, removeGroupMemberCommand, {
+        projectId: projectId ?? undefined,
+        groupId: groupId!,
+      });
       clear();
     } finally {
       setBulkDeleting(false);
     }
   };
 
-  if (groupLoading) return <DetailSkeleton />;
+  if (groupRecord.status === "loading") return <DetailSkeleton />;
   if (!group) return <NotFound backTo="/console/groups" />;
 
   return (
     <div className="space-y-6">
       <DetailPageWrapper
         title={group.name}
-        description="用户组详情与成员管理"
+        description="Group details and member management"
         backTo="/console/groups"
         actions={
           writeable ? (
             <DeleteButton
-              onConfirm={() => removeGroup.mutate(group.id)}
-              loading={removeGroup.isPending}
+              onConfirm={() => removeGroup.mutate({ id: group.id })}
+              loading={removeGroup.pending}
             />
           ) : undefined
         }
@@ -522,10 +640,10 @@ export function GroupDetailPage() {
         <DetailGrid
           items={[
             { label: "ID", value: group.id, mono: true },
-            { label: "名称", value: group.name },
-            { label: "成员数", value: String(group.total ?? 0) },
-            { label: "创建时间", value: formatDateTime(group.created_at, tz) },
-            { label: "更新时间", value: formatDateTime(group.updated_at, tz) },
+            { label: "Name", value: group.name },
+            { label: "Members", value: String(group.total ?? 0) },
+            { label: "Created", value: formatDateTime(group.created_at, tz) },
+            { label: "Updated", value: formatDateTime(group.updated_at, tz) },
           ]}
         />
       </DetailPageWrapper>
@@ -536,10 +654,11 @@ export function GroupDetailPage() {
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-base">
             <UserPlus className="h-4 w-4" />
-            邀请成员
+            Invite member
           </CardTitle>
           <p className="text-sm text-muted-foreground">
-            被邀请人需在 Client API 自行接受或拒绝邀请；此处仅用于管理员创建邀请或直接添加成员。
+            Invitees accept or decline invitations themselves via the Client API; this form is
+            only for admins to create invitations or add members directly.
           </p>
         </CardHeader>
         <CardContent>
@@ -548,14 +667,20 @@ export function GroupDetailPage() {
             onSubmit={(e) => {
               e.preventDefault();
               if (!inviteEmail.trim()) {
-                toast.error("请填写邮箱");
+                toast.error("Email is required");
                 return;
               }
-              invite.mutate();
+              invite.mutate({
+                groupId: groupId!,
+                email: inviteEmail,
+                name: inviteName,
+                roles: [inviteRole],
+                status: inviteStatus,
+              });
             }}
           >
             <div className="space-y-2 lg:col-span-2">
-              <Label htmlFor="invite-email">邮箱</Label>
+              <Label htmlFor="invite-email">Email</Label>
               <Input
                 id="invite-email"
                 type="email"
@@ -566,20 +691,20 @@ export function GroupDetailPage() {
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="invite-name">显示名称</Label>
+              <Label htmlFor="invite-name">Display name</Label>
               <Input
                 id="invite-name"
                 value={inviteName}
                 onChange={(e) => setInviteName(e.target.value)}
-                placeholder="可选"
+                placeholder="Optional"
               />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="invite-role">角色</Label>
+              <Label htmlFor="invite-role">Role</Label>
               <MembershipRoleSelect id="invite-role" value={inviteRole} onChange={setInviteRole} />
             </div>
             <div className="space-y-2">
-              <Label htmlFor="invite-status">初始状态</Label>
+              <Label htmlFor="invite-status">Initial status</Label>
               <Select value={inviteStatus} onValueChange={setInviteStatus}>
                 <SelectTrigger id="invite-status">
                   <SelectValue />
@@ -590,8 +715,8 @@ export function GroupDetailPage() {
                 </SelectContent>
               </Select>
             </div>
-            <Button type="submit" disabled={!writeable || invite.isPending}>
-              {invite.isPending ? "提交中..." : "发送邀请"}
+            <Button type="submit" disabled={!writeable || invite.pending}>
+              {invite.pending ? "Submitting..." : "Send invite"}
             </Button>
           </form>
         </CardContent>
@@ -599,8 +724,8 @@ export function GroupDetailPage() {
 
       <ResourceListPage
         title=""
-        cardTitle="成员列表"
-        searchPlaceholder="当前页内搜索成员邮箱、名称或 ID..."
+        cardTitle="Members"
+        searchPlaceholder="Search member email, name, or ID on this page..."
         isLoading={membershipsLoading}
         items={memberships}
         columns={membershipColumns}
@@ -609,9 +734,9 @@ export function GroupDetailPage() {
           page: membershipsPaging.page,
           pageSize: membershipsPaging.pageSize,
           hasPrev: membershipsPaging.hasPrev,
-          hasNext: !!membershipsData?.nextPageToken,
+          hasNext: !!membershipsData?.nextCursor,
           onPrev: membershipsPaging.goPrev,
-          onNext: () => membershipsPaging.goNext(membershipsData?.nextPageToken),
+          onNext: () => membershipsPaging.goNext(membershipsData?.nextCursor),
           onPageSizeChange: membershipsPaging.setPageSize,
         }}
         selectionActions={
@@ -629,14 +754,16 @@ export function GroupDetailPage() {
           writeable
             ? (m) => (
                 <RowDeleteButton
-                  onConfirm={() => removeMembership.mutate(m.id)}
-                  loading={removeMembership.isPending}
+                  onConfirm={() =>
+                    removeMembership.mutate({ groupId: groupId!, membershipId: m.id })
+                  }
+                  loading={removeMembership.pending}
                 />
               )
             : undefined
         }
-        emptyTitle="暂无成员"
-        emptyDescription="使用上方表单邀请成员加入用户组"
+        emptyTitle="No members yet"
+        emptyDescription="Use the form above to invite members to this group"
       />
     </div>
   );

@@ -31,11 +31,6 @@ run = "protoc -I. --go_out=. --go_opt=paths=source_relative ./config.proto"
 description = "buf lint + buf generate（genproto/**）"
 run = ["buf lint", "buf generate"]
 
-[tasks."generate:fleetly-proto"]
-description = "vendored fleetly proto -> genproto/fleetly/**（third_party/fleetly）"
-dir = "third_party/fleetly"
-run = "buf generate"
-
 [tasks."lint:proto"]
 description = "buf lint + 对 origin/main 的 breaking 检查"
 run = ["buf lint", "buf breaking --against '.git#branch=origin/main'"]
@@ -72,23 +67,11 @@ description = "重生成 cmd/worker/wire_gen.go"
 dir = "cmd/worker"
 run = ["go mod tidy", "go run -mod=mod github.com/google/wire/cmd/wire"]
 
-[tasks."wire:dispatcher"]
-description = "重生成 cmd/dispatcher/wire_gen.go"
-dir = "cmd/dispatcher"
-run = ["go mod tidy", "go run -mod=mod github.com/google/wire/cmd/wire"]
-
-[tasks."wire:packer"]
-description = "重生成 cmd/packer/wire_gen.go"
-dir = "cmd/packer"
-run = ["go mod tidy", "go run -mod=mod github.com/google/wire/cmd/wire"]
-
 [tasks."wire:all"]
-description = "依次重生成全部 wire_gen.go"
+description = "依次重生成全部 wire_gen.go（v4：dispatcher/packer 进程退役）"
 run = [
   { task = "wire:server" },
   { task = "wire:worker" },
-  { task = "wire:dispatcher" },
-  { task = "wire:packer" },
 ]
 
 [tasks."generate:all"]
@@ -101,7 +84,7 @@ run = [
 
 [tasks."gen:authz-matrix"]
 description = "生成 docs/developer/authz-matrix.md（策略注册表派生，漂移即红）"
-run = "go run ./cmd/server/internal/runtime/cmd/genauthzmatrix"
+run = "go run ./cmd/server/cmd/genauthzmatrix"
 
 [tasks."console:install"]
 description = "pnpm install（console/）"
@@ -159,17 +142,17 @@ description = "启动 worker（go run ./cmd/worker）"
 run = "go run ./cmd/worker"
 
 [tasks.build]
-description = "console 构建 + go build 五个二进制到 ./bin/"
+description = "console 构建 + go build 三个二进制到 ./bin/（v4：dispatcher/packer 已退役）"
 depends = ["console:build"]
 run = '''
 VERSION="$(git describe --tags --always)"
 COMMIT="$(git rev-parse --short HEAD)"
 DATE="$(date +%Y%m%d%H%M%S)"
-LDFLAGS="-X main.version=$VERSION -X main.commit=$COMMIT -X main.date=$DATE"
+# 注入目标 = lynx v1.20.0 框架级 buildinfo 包（ldflags 唯一注入点，
+# debug /version 与 /v1/server/health/version 共用，应用侧无自有版本变量）
+LDFLAGS="-X github.com/lynxland/lynx/buildinfo.Version=$VERSION -X github.com/lynxland/lynx/buildinfo.Commit=$COMMIT -X github.com/lynxland/lynx/buildinfo.Date=$DATE"
 go build -ldflags "$LDFLAGS" -o ./bin/ ./cmd/server
 go build -ldflags "$LDFLAGS" -o ./bin/ ./cmd/worker
-go build -ldflags "$LDFLAGS" -o ./bin/ ./cmd/dispatcher
-go build -ldflags "$LDFLAGS" -o ./bin/ ./cmd/packer
 go build -ldflags "$LDFLAGS" -o ./bin/ ./cmd/torchwood
 '''
 

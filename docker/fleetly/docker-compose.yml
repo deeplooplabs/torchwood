@@ -1,60 +1,107 @@
-# Torchwood —— fleetly 部署栈（2026-10-02 新平台形态，F1.15 dogfooding）
+# Torchwood —— fleetly 受控子集栈（IMPL-T2-4 割接目标形态）
 #
-# 平台 = 新 fleetly（N0+F1.x，ADR-0033/0034 面 Django）。与归档仓 v0.1 形态
-# （本目录历史版本）的关键差异：
-# - 密钥/受管库凭证 = Project Secret 文件注入（/run/secrets/<name>），非平台
-#   env 面（v0.1 的 `fleetly env set` 不存在）；env-from-secret 经 sh -c 包装
-#   （ADR-0014：注入是文件面，非 env 插值；command list 形态承载字面 argv）；
-# - config.yaml 不再挂载：镜像默认 config + TORCHWOOD_* env 覆盖（点号→下划线
-#   全键可表达；平台 Config 挂载面 config_refs 的运行期材料化未落地，挂账）；
-# - 部署期作业 = x-fleetly-first-boot-jobs 扩展键（ADR-0030/0033）：releasing
-#   前半**串行**执行（v0.1 init job 并行 → 有界等待环不再需要），失败即回滚；
-# - 服务互访 = compose 服务名（ADR-0034 网络别名=进程名）：redis/minio/
-#   dispatcher/packer/server 按名互访；服务显式声明 networks: [default]
-#   （项目网，与受管数据库 db-<id> 同网）；
-# - postgres 不在栈内：受管 pgvector 实例（db-<id> 寻址；连接 URL = Secret
-#   database:torchwood-pg 的完整值——migrate job 与运行态同源）。
+# 与 docker/dokploy/ 现役栈的逐行改写清单/白名单核对表见同目录 README.md §2。
+# 关键差异（一句话版）：
+# - postgres 从栈内删除：改落 fleetly 托管 percona-postgresql-18 实例（DT-8/DT-9），
+#   连接串经服务 label fleetly.databases 物化 + 平台 env 注入（见 README §4）；
+# - redis/minio 留栈内 + named volume（DT-8 残余卷；割接搬运见 cutover-runbook.md §3）；
+# - 三个一次性作业改 fleetly init job（fleetly.job: init）：migrate（迁移）、
+#   db-bootstrap（运行账号 + 授权）、roles-sig（B15 密钥落库）——平台 init job
+#   并行执行且无 depends_on，后两者带「等待上游产物」的有界重试环（见各服务注释）；
+# - config.yaml ×3 服务挂载 → 平台 Config 资源；bootstrap SQL → 平台 Config 资源；
+# - 删 dokploy-network/ports/depends_on/restart/pull_policy/container_name/`${}` 插值：
+#   项目 default 网显式声明（ADR-0034：网络附件以声明为准，无声明即无 DNS 面）、
+#   宿主管端口退回 T3-1、
+#   编排顺序归发布管线（受控子集显式拒 depends_on）、镜像 tag→digest 由部署期解析；
+# - 域名路由从 Traefik label → 平台域名资源 API（README §3：9080 http + 9060 h2c）。
 #
-# staging 边界（诚实标注，README §5）：运行态以受管实例 owner 用户连接
-# （URL 单真源），tw_authenticator 变色龙账号/RLS 分离未在本形态执行——
-# bootstrap SQL 保留在同目录，生产割接时以 owner psql 手动等价执行。
+# 平台 env（app 级，注入全部服务；值不进仓库/对话/日志）与 Config 上传命令见
+# README §4；所有 `<...>` 占位按实际环境替换。
+#
+# 命令语义提醒：fleetly 受控子集的 `command` = 覆盖镜像 ENTRYPOINT（Swarm
+# ContainerSpec.Command），因此 worker 用二进制绝对路径直接启动；`sh -c` 里
+# 的 `$VAR` 由容器 shell 在运行时展开（平台禁用 compose 插值，`${...}` 不会
+# 被平台替换——本文件不使用 `${...}`）。
+#
+# Functions v4（docs/design/functions-v4.md）：dispatcher/packer 服务退役——
+# 函数 = endpoint 常驻服务（torchwood 只做路由/身份/记账/投递），部署走
+# fleetly CLI（apps/deploy）；endpoint target 私网可达性（函数落本 app 任务
+# 网时的 server↔函数互访）是部署拓扑责任（必要时开 functions.invoke.
+# allow_private_targets）。
 
-# 平台卷（fleetly volumes create 注册；空声明 = 驱动选项在平台侧）
+name: torchwood
+
+# ---------- 项目 default 网（ADR-0034：无网络即无 DNS 面）----------
+#
+# 平台网络附件以 compose 声明为准（composeintake 只有 ports 声明才补挂
+# default）——本栈服务全靠栈内服务名互访 + 库别名 db-torchwood-pg-1，
+# 必须显式声明。fleetly 的 job 方言不在此列（init job 自动挂全部活跃
+# 项目网）。
+networks:
+  default:
+    external: true
+    name: default
+
+# ---------- 平台 Config 资源（external：值经 configs API 上传，不进仓库） ----------
+#
+# 上传/更新命令（README §4；应用随首次部署创建后才可写入）：
+#   fleetly configs set torchwood config.yaml          --from-file docker/fleetly/config.yaml
+#   fleetly configs set torchwood bootstrap-runtime.sql --from-file docker/fleetly/bootstrap-runtime.sql
+#   fleetly configs set torchwood bootstrap-roles.sql   --from-file docker/fleetly/bootstrap-roles.sql
+configs:
+  config.yaml:
+    external: true
+  bootstrap-runtime.sql:
+    external: true
+  bootstrap-roles.sql:
+    external: true
+
+# ---------- 命名卷（ADR-0074 external 声明律：平台预建 + 显式 external；
+# 平台卷名是 dns label（下划线非法），经 name: 映射） ----------
 volumes:
   redis_data:
+    external: true
+    name: redis-data
   minio_data:
+    external: true
+    name: minio-data
 
 services:
   # ==================== 常驻：redis ====================
   redis:
     image: redis:7-alpine
-    # AOF 必开：refresh 轮换记录 + dispatcher 函数镜像引用映射（torchwood:fnimg:*）。
-    command: ["redis-server", "--appendonly", "yes"]
     networks: [default]
+    # AOF 必开：refresh 轮换记录等存 Redis，无持久化时容器重启 = 已登录会话
+    # 下次刷新即失效（docs/developer/13-operations.md §6.1）。
+    command: ["redis-server", "--appendonly", "yes"]
     volumes:
       - redis_data:/data
+    # 平台健康门参数缺省 5s/3s/3/10s；此处只声明探针本体。
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
 
   # ==================== 常驻：minio（SILO，S3 对象存储） ====================
   minio:
-    # SILO（pgsty/silo）：MinIO 社区延续分支；钉 release tag 勿用 latest。
+    # SILO（pgsty/silo）：MinIO 社区延续分支，与 MinIO 完全兼容（S3 API /
+    # MINIO_* 变量 / 磁盘格式），换镜像即接管存量卷；钉 release tag 勿用 latest。
+    # 兼用户对象存储（torchwood-storage）与函数部署代码包持久桶
+    # （torchwood-functions，config.yaml functions.storage——镜像缺失自动
+    # 重建的源，Functions 启用时为硬依赖）。
     image: pgsty/silo:RELEASE.2026-09-03T13-18-01Z
-    # 平台 command 覆盖 ENTRYPOINT（docker-entrypoint.sh）→ 直接调用 silo；
-    # 凭证经 Secret 文件导出后 exec（镜像自带 bash）。
-    command:
-      - bash
-      - -c
-      - |
-        set -eu
-        export MINIO_ROOT_USER="$(cat /run/secrets/tw-minio-user)"
-        export MINIO_ROOT_PASSWORD="$(cat /run/secrets/tw-minio-password)"
-        exec silo server /data --console-address :9001
     networks: [default]
-    secrets: [tw-minio-user, tw-minio-password]
+    # 镜像 ENTRYPOINT 是 docker-entrypoint.sh（会把 minio/server 参数转译给
+    # silo 二进制）；fleetly 的 command 覆盖 ENTRYPOINT，故此处直接调用
+    # /usr/bin/silo（本地实证同形态启动 + :9000 探通，见实施记录）。
+    command: ["silo", "server", "/data", "--console-address", ":9001"]
+    environment:
+      # 平台 env 必填覆盖（fleetly env set torchwood MINIO_ROOT_USER/MINIO_ROOT_PASSWORD）；
+      # 未覆盖时以占位值启动，server 的 S3 认证失败 → readiness 门失败（fail-closed）。
+      MINIO_ROOT_USER: "CHANGE-ME"
+      MINIO_ROOT_PASSWORD: "CHANGE-ME-TORCHWOOD"
     volumes:
       - minio_data:/data
     healthcheck:
+      # 镜像自带 bash：TCP 存活探针（与现役 dokploy 同形态）。
       test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/9000'"]
       interval: 10s
       timeout: 5s
@@ -62,55 +109,47 @@ services:
 
   # ==================== 常驻：server（gRPC/gateway/Console/healthz） ====================
   server:
-    image: ghcr.io/torchwoodcloud/torchwood:sha-78ea1a4
-    command:
-      - sh
-      - -c
-      - |
-        set -eu
-        export TORCHWOOD_SECURITY_JWT_SECRET="$(cat /run/secrets/tw-jwt-secret)"
-        export TORCHWOOD_SECURITY_SETUP_TOKEN="$(cat /run/secrets/tw-setup-token)"
-        export TORCHWOOD_DATA_DATABASE_SOURCE="$(cat /run/secrets/database:torchwood-pg)?sslmode=disable"
-        export TORCHWOOD_STORAGE_S3_ACCESS_KEY_ID="$(cat /run/secrets/tw-minio-user)"
-        export TORCHWOOD_STORAGE_S3_SECRET_ACCESS_KEY="$(cat /run/secrets/tw-minio-password)"
-        export TORCHWOOD_FUNCTIONS_DISPATCHER_SHARED_TOKEN="$(cat /run/secrets/tw-dispatcher-token)"
-        export TORCHWOOD_FUNCTIONS_PACKER_SHARED_TOKEN="$(cat /run/secrets/tw-packer-token)"
-        exec /usr/local/bin/server
-    networks: ["default", "taskGroup:dispatcher"]
-    secrets:
-      - tw-jwt-secret
-      - tw-setup-token
-      - database:torchwood-pg
-      - tw-minio-user
-      - tw-minio-password
-      - tw-dispatcher-token
-      - tw-packer-token
+    # 应用镜像：GHCR 预构建（.github/workflows/image.yml），钉 sha tag；
+    # 升级/回滚 = 改 tag 重部署（镜像形态裁决见 README §5）。镜像变更时
+    # migrate 的 -source ref 须同步改为同一 commit（README §5）。
+    # 2026-10-27：回到 sha 钉定形态（2026-10-16 因 sha-c4d693bc 的 sha tag
+    # 在 GHCR 缺位暂用 latest，现已恢复）。
+    image: ghcr.io/torchwoodcloud/torchwood:sha-71f960d
+    networks: [default]
+    # 托管库引用：物化 FLEETLY_DB_TORCHWOOD_PG_* env（app 级）并把本服务挂
+    # 到库共享网络（别名 = 实例名 torchwood-pg）。实例须先创建（runbook §0）。
+    labels:
+      fleetly.databases: "torchwood-pg"
+    # 9080（HTTP）+ 9060（gRPC h2c）：后端端口由域名行显式携带（expose 字段
+    # 不在 fleetly service 方言白名单，P0-4 收口后摘除）。
+    # 容器端口声明必须保留（2026-10-16 真机实证）：Route 端点解析以进程的
+    # ports 声明为准——无 ports 声明则路由永报 "no endpoint for process"。
     ports:
       - "9080"
       - "9060"
+    configs:
+      - source: config.yaml
+        target: /app/configs/config.yaml
     environment:
+      # —— 与现役 dokploy 同基线的字面量（非敏感）——
       TORCHWOOD_ENV: "production"
-      # 监听地址必须显式给全（镜像不自动加载默认 config——缺省即随机端口，
-      # staging 真机实证 server 落 [::]:39477）；v0.1 形态同款基线。
       TORCHWOOD_SERVER_HTTP_ADDR: ":9080"
       TORCHWOOD_SERVER_GRPC_ADDR: ":9060"
       TORCHWOOD_SERVER_METRICS_ADDR: "127.0.0.1:9040"
-      # 镜像默认 config 是开发基线（redis 127.0.0.1/debug=true/dev_log_otp）；
-      # 栈内形态逐键覆盖（viper 点号→下划线全键可表达）。
-      TORCHWOOD_DATA_REDIS_ADDR: "redis:6379"
-      TORCHWOOD_DATA_DATABASE_DEBUG: "false"
-      TORCHWOOD_STORAGE_S3_ENDPOINT: "http://minio:9000"
-      TORCHWOOD_SERVER_HTTP_PUBLIC_URL: "https://tw.dev.fleetly.run"
+      # 对外绝对地址基准（OAuth/支付回调）：平台 env 必填覆盖（占位防忘配；
+      # 覆盖时部署输出 W_ENV_PLATFORM_OVERRIDE 可见）。
+      TORCHWOOD_SERVER_HTTP_PUBLIC_URL: "https://change-me.example.com"
+      # 平台入口（Traefik）与 gateway 回拨在 docker 私网段；与现役同口径。
       TORCHWOOD_SECURITY_TRUSTED_PROXIES: "127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-      TORCHWOOD_MESSAGING_DEV_LOG_OTP: "false"
-      TORCHWOOD_MESSAGING_DEV_LOG_SMS: "false"
-      # 函数执行底座 = fleetly（缺失即启动期 fail-closed）。
-      TORCHWOOD_FUNCTIONS_DRIVER: "fleetly"
-      TORCHWOOD_FUNCTIONS_DISPATCHER_URL: "http://dispatcher:9070"
-      TORCHWOOD_FUNCTIONS_PACKER_URL: "http://packer:9071"
-      # 函数实例（Task Run）回访平台 API：跨挂 taskGroup:dispatcher 网络上
-      # 本服务的别名（= 进程名，ADR-0034）。
-      TORCHWOOD_FUNCTIONS_EXECUTION_API_BASE_URL: "http://server:9080"
+      TORCHWOOD_SERVER_HTTP_CORS_ALLOW_ORIGINS: "*"
+      TORCHWOOD_SERVER_HTTP_CORS_ALLOW_HEADERS: ""
+      # Functions v4：函数回访平台 API 的地址归部署侧 env（D9）；endpoint
+      # target 指向本 app 内常驻服务时按需开 functions.invoke.allow_private_targets。
+      # —— 平台 env 必填（app 级注入；缺失即 fail-closed）——
+      # TORCHWOOD_SECURITY_JWT_SECRET / TORCHWOOD_SECURITY_SETUP_TOKEN
+      # TORCHWOOD_DATA_DATABASE_SOURCE（运行态 tw_authenticator DSN，见 README §4）
+      # TORCHWOOD_STORAGE_S3_ACCESS_KEY_ID / TORCHWOOD_STORAGE_S3_SECRET_ACCESS_KEY
+      # TORCHWOOD_SECURITY_ENCRYPTION_KEY（可选）
     healthcheck:
       test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9080/healthz/readiness"]
       interval: 15s
@@ -120,155 +159,164 @@ services:
 
   # ==================== 常驻：worker（Functions 异步消费者） ====================
   worker:
-    image: ghcr.io/torchwoodcloud/torchwood:sha-78ea1a4
-    command:
-      - sh
-      - -c
-      - |
-        set -eu
-        export TORCHWOOD_SECURITY_JWT_SECRET="$(cat /run/secrets/tw-jwt-secret)"
-        export TORCHWOOD_DATA_DATABASE_SOURCE="$(cat /run/secrets/database:torchwood-pg)?sslmode=disable"
-        export TORCHWOOD_STORAGE_S3_ACCESS_KEY_ID="$(cat /run/secrets/tw-minio-user)"
-        export TORCHWOOD_STORAGE_S3_SECRET_ACCESS_KEY="$(cat /run/secrets/tw-minio-password)"
-        export TORCHWOOD_FUNCTIONS_DISPATCHER_SHARED_TOKEN="$(cat /run/secrets/tw-dispatcher-token)"
-        exec /usr/local/bin/worker
+    image: ghcr.io/torchwoodcloud/torchwood:sha-71f960d
     networks: [default]
-    secrets:
-      - tw-jwt-secret
-      - database:torchwood-pg
-      - tw-minio-user
-      - tw-minio-password
-      - tw-dispatcher-token
+    labels:
+      fleetly.databases: "torchwood-pg"
+    # 覆盖镜像 ENTRYPOINT（server）→ 直接启动 worker 二进制。
+    command: ["/usr/local/bin/worker"]
+    configs:
+      - source: config.yaml
+        target: /app/configs/config.yaml
     environment:
+      # 与现役 dokploy 的 x-app-env 同基线（worker 消费 JWT/DB/Redis/S3 等）。
       TORCHWOOD_ENV: "production"
       TORCHWOOD_SERVER_HTTP_ADDR: ":9080"
       TORCHWOOD_SERVER_GRPC_ADDR: ":9060"
       TORCHWOOD_SERVER_METRICS_ADDR: "127.0.0.1:9040"
-      TORCHWOOD_DATA_REDIS_ADDR: "redis:6379"
-      TORCHWOOD_DATA_DATABASE_DEBUG: "false"
-      TORCHWOOD_STORAGE_S3_ENDPOINT: "http://minio:9000"
-      TORCHWOOD_SERVER_HTTP_PUBLIC_URL: "https://tw.dev.fleetly.run"
+      TORCHWOOD_SERVER_HTTP_PUBLIC_URL: "https://change-me.example.com"
       TORCHWOOD_SECURITY_TRUSTED_PROXIES: "127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-      TORCHWOOD_FUNCTIONS_DRIVER: "fleetly"
-      TORCHWOOD_FUNCTIONS_DISPATCHER_URL: "http://dispatcher:9070"
-      TORCHWOOD_FUNCTIONS_EXECUTION_API_BASE_URL: "http://server:9080"
+      TORCHWOOD_SERVER_HTTP_CORS_ALLOW_ORIGINS: "*"
+      TORCHWOOD_SERVER_HTTP_CORS_ALLOW_HEADERS: ""
+      # 平台 env 必填键同 server（JWT/DB DSN/S3）。
     healthcheck:
-      # worker 无 HTTP 监听面：进程存活探针（kill -0 1 是 shell 内建，
-      # argv[0]=全路径下 pgrep -x 恒不中——v0.1 staging 实证教训）。
+      # worker 无 HTTP 监听面（cmd/worker 无 healthz）：进程存活探针，
+      # 深度检查（队列消费/日志）留 runbook §6 验收探针 —— 诚实标注见 README §7。
+      # 探针用 kill -0 1（PID-1 存活）而非 pgrep -x worker：fleetly 受控子集的
+      # `command` 覆盖镜像 ENTRYPOINT（Swarm ContainerSpec.Command），worker 的
+      # argv[0] 是全路径 /usr/local/bin/worker，pgrep -x 按名匹配恒不中（2026-
+      # 09-29 staging 真机实证：健康门永不过 → 部署 E_HEALTH_TIMEOUT）；kill -0
+      # 是 shell 内建、零外部二进制依赖，对 dokploy（argv[0]=worker）与 fleetly
+      # 两形态语义一致。深度检查同上留验收探针。
       test: ["CMD-SHELL", "kill -0 1"]
       interval: 15s
       timeout: 5s
       retries: 12
       start_period: 20s
 
-  # ==================== 常驻：dispatcher（fleetly Tasks/build 客户端） ====================
-  dispatcher:
-    image: ghcr.io/torchwoodcloud/torchwood:sha-78ea1a4
+  # ==================== 一次性作业 1：migrate（控制面迁移） ====================
+  #
+  # fleetly init job：发布管线在新代码晋级前以新 spec 跑本作业，失败即发布失败
+  # （DT-4）。迁移源 = 公开仓库 github:// + 钉 commit（与 server 镜像 tag 同一
+  # commit；不依赖 GHCR 镜像内含目录，也不把目录级文件树塞进 Config——OT-3）。
+  # 匿名 GitHub API 有每 IP 60 req/h 限额：runbook §0 有 preflight 检查，
+  # 超限时用 runbook §9 的宿主机 file:// 等价命令兜底。
+  migrate:
+    image: migrate/migrate:v4.18.1
     command:
       - sh
       - -c
       - |
         set -eu
-        export TORCHWOOD_SECURITY_JWT_SECRET="$(cat /run/secrets/tw-jwt-secret)"
-        export TORCHWOOD_FUNCTIONS_FLEETLY_TOKEN="$(cat /run/secrets/tw-fleetly-token)"
-        exec /usr/local/bin/dispatcher
-    networks: ["default", "taskGroup:dispatcher"]
-    secrets: [tw-jwt-secret, tw-fleetly-token]
-    environment:
-      TORCHWOOD_ENV: "production"
-      TORCHWOOD_SERVER_HTTP_ADDR: ":9080"
-      TORCHWOOD_SERVER_GRPC_ADDR: ":9060"
-      TORCHWOOD_SERVER_METRICS_ADDR: "127.0.0.1:9040"
-      TORCHWOOD_DATA_REDIS_ADDR: "redis:6379"
-      TORCHWOOD_SERVER_HTTP_PUBLIC_URL: "https://tw.dev.fleetly.run"
-      TORCHWOOD_SECURITY_TRUSTED_PROXIES: "127.0.0.1/32,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16"
-      TORCHWOOD_FUNCTIONS_DRIVER: "fleetly"
-      TORCHWOOD_FUNCTIONS_DISPATCHER_ADDR: ":9070"
-      TORCHWOOD_FUNCTIONS_DISPATCHER_MAX_RESIDENT_INSTANCES: "16"
-      TORCHWOOD_FUNCTIONS_DOCKER_REGISTRY: "torchwood-funcs"
-      # ——fleetly 控制面（staging：manager VPC 地址，明文 gRPC）——
-      # 端点非敏感（VPC 内网明文形态），机具令牌经 Secret 文件导出。
-      TORCHWOOD_FUNCTIONS_FLEETLY_ENDPOINT: "10.124.0.3:9080"
-      TORCHWOOD_FUNCTIONS_FLEETLY_APP: "torchwood"
-      TORCHWOOD_FUNCTIONS_FLEETLY_NETWORK_MEMBERS: "dispatcher,server"
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9070/healthz"]
-      interval: 15s
-      timeout: 5s
-      retries: 12
-      start_period: 20s
-
-  # ==================== 常驻：packer（git 部署源打包） ====================
-  packer:
-    image: ghcr.io/torchwoodcloud/torchwood:sha-78ea1a4
+        if [ -z "${FLEETLY_DB_TORCHWOOD_PG_URL:-}" ]; then
+          echo "FLEETLY_DB_TORCHWOOD_PG_URL is empty: the fleetly.databases label was not resolved (create the managed instance 'torchwood-pg' first)" >&2
+          exit 1
+        fi
+        exec /migrate \
+          -source "github://torchwoodcloud/torchwood/db/migrations#71f960d" \
+          -database "${FLEETLY_DB_TORCHWOOD_PG_URL}?sslmode=disable" \
+          up
+    labels:
+      fleetly.job: "init"
+      fleetly.job.timeout: "10m"
+      fleetly.databases: "torchwood-pg"
+    # 一次性作业无长驻监听面；探针仅作工具面在位自检（平台按任务终态判定作业）。
+    # 一次性作业无 healthcheck(P0-4 job 方言白名单不收;平台按任务终态判定作业)。
+  # ==================== 一次性作业 2：db-bootstrap（运行账号 + 授权） ====================
+  #
+  # 托管实例没有 postgres 入口 initdb 钩子：tw_authenticator 的创建与
+  # bootstrap-roles.sql 授权由本作业承接（configs 挂载两个 SQL，外部值经
+  # configs API 上传）。平台 init job 串行执行（F1.13）且序经 ADR-0098 after 承载显式化
+  # （migrate → db-bootstrap）——grants 段的 5s×48 等待环保留为纵深（不依赖序）；
+  # 任一前置失败在预算内显式失败（不静默半成功）。
+  db-bootstrap:
+    # ADR-0098 after 承载：db-bootstrap 在 migrate 后（等待环退役——
+    # 字母序 db-bootstrap<migrate 的死锁形态由声明序显式化消灭）。
+    # percona 发行版镜像内自带 psql（与实例同发行版/同大版本）——用 psql 客户端面。
+    image: percona/percona-distribution-postgresql:18
     command:
       - sh
       - -c
       - |
-        set -eu
-        export TORCHWOOD_SECURITY_JWT_SECRET="$(cat /run/secrets/tw-jwt-secret)"
-        export TORCHWOOD_FUNCTIONS_PACKER_SHARED_TOKEN="$(cat /run/secrets/tw-packer-token)"
-        exec /usr/local/bin/packer
-    networks: [default]
-    secrets: [tw-jwt-secret, tw-packer-token]
-    environment:
-      TORCHWOOD_ENV: "production"
-      TORCHWOOD_SERVER_HTTP_ADDR: ":9080"
-      TORCHWOOD_SERVER_GRPC_ADDR: ":9060"
-      TORCHWOOD_SERVER_METRICS_ADDR: "127.0.0.1:9040"
-      TORCHWOOD_FUNCTIONS_DRIVER: "fleetly"
-      TORCHWOOD_FUNCTIONS_PACKER_ADDR: ":9071"
-    healthcheck:
-      test: ["CMD-SHELL", "wget -q -O /dev/null http://127.0.0.1:9071/healthz"]
-      interval: 15s
-      timeout: 5s
-      retries: 12
-      start_period: 20s
-
-# ==================== 部署期作业（ADR-0030/0033：串行，失败即回滚） ====================
-x-fleetly-first-boot-jobs:
-  # migrate：按序执行公开仓库钉 commit 的迁移 SQL（codeload 直链——匿名
-  # 无 API 限额）。镜像 = postgres:17-alpine（自带 sh/psql/wget；migrate/
-  # migrate 官方镜像无 shell，无法从 Secret 文件展开 DSN）。迁移体全带
-  # IF NOT EXISTS（重跑幂等）；schema_migrations 记账供未来工具链对齐。
-  # 升级纪律：改应用镜像 tag 时必须同改 #ref（迁移与代码同版本）。
-  - name: migrate
-    image: postgres:17-alpine
-    command:
-      - sh
-      - -c
-      - |
-        set -eu
-        DSN="$(cat /run/secrets/database:torchwood-pg)"
-        mkdir -p /tmp/m && cd /tmp/m
-        wget -q -O tw.tar.gz "https://codeload.github.com/torchwoodcloud/torchwood/tar.gz/78ea1a4"
-        tar xzf tw.tar.gz --strip-components=3 "torchwood-78ea1a4/db/migrations"
-        psql "$DSN" -q -c "CREATE TABLE IF NOT EXISTS schema_migrations (version bigint NOT NULL PRIMARY KEY, dirty boolean NOT NULL)"
-        VER=$(psql "$DSN" -t -A -c "SELECT COALESCE(max(version),0) FROM schema_migrations")
-        echo "current version: $VER"
-        for f in *.up.sql; do
-          v=${f%%_*}
-          [ "$v" -gt "$VER" ] || { echo "skip $f (applied)"; continue; }
-          echo "applying $f"
-          psql "$DSN" -v ON_ERROR_STOP=1 -f "$f"
-          psql "$DSN" -q -c "INSERT INTO schema_migrations (version, dirty) VALUES ($v, false) ON CONFLICT (version) DO NOTHING"
+        set -u
+        exec 2>&1
+        db_url="${FLEETLY_DB_TORCHWOOD_PG_URL:-}"
+        if [ -z "$db_url" ]; then
+          echo "FLEETLY_DB_TORCHWOOD_PG_URL is empty: the fleetly.databases label was not resolved (create the managed instance 'torchwood-pg' first)" >&2
+          exit 1
+        fi
+        if [ -z "${TORCHWOOD_AUTH_PASSWORD:-}" ]; then
+          echo "TORCHWOOD_AUTH_PASSWORD is empty: set it with 'fleetly env set torchwood TORCHWOOD_AUTH_PASSWORD <hex>' and redeploy" >&2
+          exit 1
+        fi
+        psql "${db_url}?sslmode=disable" -v ON_ERROR_STOP=1 \
+          -v dbname="${FLEETLY_DB_TORCHWOOD_PG_DATABASE}" \
+          -v auth_password="$TORCHWOOD_AUTH_PASSWORD" \
+          -f /etc/torchwood/bootstrap-runtime.sql
+        n=0
+        until psql "${db_url}?sslmode=disable" -v ON_ERROR_STOP=1 \
+          -v dbname="${FLEETLY_DB_TORCHWOOD_PG_DATABASE}" \
+          -f /etc/torchwood/bootstrap-roles.sql; do
+          n=$((n+1))
+          if [ "$n" -ge 48 ]; then
+            echo "bootstrap-roles: the RBAC roles did not appear within 240s; check the migrate init job (migration 000004)" >&2
+            exit 1
+          fi
+          echo "bootstrap-roles: retry $n (waiting for the migrate init job to create the RBAC roles)" >&2
+          sleep 5
         done
-        echo "migrations applied"
-    secrets: [database:torchwood-pg]
-    ttl: 600s
-
-  # roles-sig：B15 部署时序（迁移 000004 → 落钥 → 启动）——HMAC-SHA256
-  # (jwt.secret, "tw-roles-guc-v1") 落 public.tw_secrets；不跑则文档查询
-  # fail-closed。串行执行保证 migrate 已完成（v0.1 的等待环不再需要）。
-  - name: roles-sig
-    image: ghcr.io/torchwoodcloud/torchwood:sha-78ea1a4
+        echo "db-bootstrap: runtime account and grants converged"
+    configs:
+      - source: bootstrap-runtime.sql
+        target: /etc/torchwood/bootstrap-runtime.sql
+      - source: bootstrap-roles.sql
+        target: /etc/torchwood/bootstrap-roles.sql
+    labels:
+      fleetly.job: "init"
+      fleetly.job.timeout: "10m"
+      # ADR-0098 after 承载：声明序 db-bootstrap 在 migrate 后（字典序
+      # db-bootstrap<migrate 的处女库冷启动死锁形态由显式序消灭，d4 手改
+      # spec 序的当批操作解正式化入仓）。
+      fleetly.job.after: "migrate"
+      fleetly.databases: "torchwood-pg"
+    # 一次性作业无 healthcheck(P0-4 job 方言白名单不收;平台按任务终态判定作业)。
+  # ==================== 一次性作业 3：roles-sig（B15 密钥落库） ====================
+  #
+  # 迁移（000004）→ 本作业 → server/worker 启动：把 HMAC-SHA256(jwt.secret,
+  # "tw-roles-guc-v1") 落 public.tw_secrets；不跑则文档查询 fail-closed。
+  # 用 owner/引导 DSN（运行态 tw_authenticator 对 tw_secrets 零权限）。
+  # 等待环同 db-bootstrap（迁移未完成时重试，不静默半成功）。
+  roles-sig:
+    image: ghcr.io/torchwoodcloud/torchwood:sha-71f960d
     command:
       - sh
       - -c
       - |
-        set -eu
-        export TORCHWOOD_SECURITY_JWT_SECRET="$(cat /run/secrets/tw-jwt-secret)"
-        exec /usr/local/bin/torchwood admin sync-roles-sig \
-          --dsn "$(cat /run/secrets/database:torchwood-pg)?sslmode=disable"
-    secrets: [database:torchwood-pg, tw-jwt-secret]
-    ttl: 300s
+        set -u
+        exec 2>&1
+        db_url="${FLEETLY_DB_TORCHWOOD_PG_URL:-}"
+        if [ -z "$db_url" ]; then
+          echo "FLEETLY_DB_TORCHWOOD_PG_URL is empty: the fleetly.databases label was not resolved (create the managed instance 'torchwood-pg' first)" >&2
+          exit 1
+        fi
+        if [ -z "${TORCHWOOD_SECURITY_JWT_SECRET:-}" ]; then
+          echo "TORCHWOOD_SECURITY_JWT_SECRET is empty: set it with 'fleetly env set torchwood TORCHWOOD_SECURITY_JWT_SECRET <hex>' and redeploy" >&2
+          exit 1
+        fi
+        n=0
+        until /usr/local/bin/torchwood admin sync-roles-sig --dsn "${db_url}?sslmode=disable"; do
+          n=$((n+1))
+          if [ "$n" -ge 48 ]; then
+            echo "sync-roles-sig: failed for 240s (migration 000004 / tw_secrets not reachable); check the migrate init job" >&2
+            exit 1
+          fi
+          echo "sync-roles-sig: retry $n (waiting for the migrate init job)" >&2
+          sleep 5
+        done
+    labels:
+      fleetly.job: "init"
+      fleetly.job.timeout: "10m"
+      # ADR-0098 after 承载：roles-sig 在 db-bootstrap 后（等待环同款退役）。
+      fleetly.job.after: "db-bootstrap"
+      fleetly.databases: "torchwood-pg"
+    # 一次性作业无 healthcheck(P0-4 job 方言白名单不收;平台按任务终态判定作业)。

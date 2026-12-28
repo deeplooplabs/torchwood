@@ -1,4 +1,6 @@
-import { NavLink, Outlet } from "react-router-dom";
+
+import { Outlet } from "@/router/outlet-context.tsx";
+import { NavLink } from "@/router/nav-link";
 import { CircleUserRound, SlidersHorizontal, UserRound } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { cn } from "@/lib/utils";
@@ -17,8 +19,8 @@ export function AccountLayout() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="账户设置"
-        description="管理你的账户资料与偏好"
+        title="Account Settings"
+        description="Manage your account profile and preferences"
         icon={CircleUserRound}
       />
 

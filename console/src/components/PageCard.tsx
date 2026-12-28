@@ -1,4 +1,4 @@
-import { Link, useLocation } from "react-router-dom";
+import { Link, useLocation } from "@tanstack/react-router";
 import { ArrowLeft, type LucideIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -21,7 +21,7 @@ export function PageCard({
   icon: Icon,
   actions,
   backTo,
-  backLabel = "返回列表",
+  backLabel = "Back to list",
   children,
   contentClassName,
 }: PageCardProps) {

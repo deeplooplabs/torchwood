@@ -6,10 +6,10 @@ import (
 	"time"
 
 	"github.com/google/wire"
-	"github.com/lynx-go/lynx"
-	"github.com/lynx-go/lynx/boot"
-	lynxdebug "github.com/lynx-go/lynx/debug"
-	lynxgrpc "github.com/lynx-go/lynx/server/grpc"
+	"github.com/lynxland/lynx"
+	"github.com/lynxland/lynx/boot"
+	lynxbuildinfo "github.com/lynxland/lynx/buildinfo"
+	lynxdebug "github.com/lynxland/lynx/debug"
 	"github.com/torchwoodcloud/torchwood/cmd/server/internal/runtime"
 	"github.com/torchwoodcloud/torchwood/internal/api"
 	apirealtime "github.com/torchwoodcloud/torchwood/internal/api/realtime"
@@ -22,6 +22,7 @@ import (
 	"github.com/torchwoodcloud/torchwood/internal/domain"
 	databases "github.com/torchwoodcloud/torchwood/internal/domain/databases"
 	"github.com/torchwoodcloud/torchwood/internal/domain/projects"
+	"github.com/torchwoodcloud/torchwood/internal/domain/shared"
 	domainstorage "github.com/torchwoodcloud/torchwood/internal/domain/storage"
 	"github.com/torchwoodcloud/torchwood/internal/infra"
 	"github.com/torchwoodcloud/torchwood/internal/infra/auth"
@@ -32,7 +33,6 @@ import (
 	"github.com/torchwoodcloud/torchwood/internal/infra/projectschema"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/bootkit"
 	config "github.com/torchwoodcloud/torchwood/internal/pkg/config"
-	"github.com/torchwoodcloud/torchwood/pkg/buildinfo"
 )
 
 //go:generate wire
@@ -64,7 +64,7 @@ var ProviderSet = wire.NewSet(
 	wire.Bind(new(projects.SchemaManager), new(*projectschema.SchemaManager)),
 	NewProjectsOptions,
 	NewStorageOptions,
-	NewRealtimeSubscriberService,
+	newRealtimeSubscriber,
 	// Realtime 握手校验复用 auth.Validator（api.ProviderSet 与
 	// infra.ProviderSet 在此组合，Bind 放组合根）。
 	wire.Bind(new(apirealtime.CredentialValidator), new(*auth.Validator)),
@@ -73,10 +73,6 @@ var ProviderSet = wire.NewSet(
 	// 适配器把具体类型收敛在组合根；调用面窄接口直接 Bind 到 Functions 聚合。
 	NewTriggerIPLimiter,
 	wire.Bind(new(serverhttp.TriggerInvoker), new(*appfunctions.Functions)),
-	// 在途重建跨进程去重（镜像缺失自动重建缺陷 B）：实现 infra/functions
-	// Redis SETNX（ProviderSet 提供），app 端口在此 Bind——server 与 worker
-	// 多副本并发触发同一部署重建时收敛为一次。
-	wire.Bind(new(appfunctions.RebuildDedup), new(*infrafunctions.RedisRebuildDedup)),
 	// HTTP / gRPC handler 窄接口绑定（J4-5）：消费端仅依赖最小方法集，
 	// 具体类型 *auth.Validator / *health.Checkers 仅在组合根出现。
 	wire.Bind(new(serverhttp.AuthValidator), new(*auth.Validator)),
@@ -89,11 +85,6 @@ func NewAppConfig(app lynx.App) (*config.AppConfig, error) {
 		return nil, err
 	}
 	if err := bootkit.ValidateAppConfig(app.Logger(), &c); err != nil {
-		return nil, err
-	}
-	// v1 docker 执行器已移除：函数执行统一经 dispatcher 分发，
-	// 分发通路缺失直接拒绝启动（不留到首次执行）。
-	if err := bootkit.ValidateFunctionsDispatchConfig(&c); err != nil {
 		return nil, err
 	}
 	// R4-J2-4：启用页 token 签名（HMAC，purpose 派生自 jwt.secret）。
@@ -110,9 +101,11 @@ func NewAppConfig(app lynx.App) (*config.AppConfig, error) {
 	return &c, nil
 }
 
-// NewBuildInfo 返回编译期注入的版本信息（package 级 var，由 ldflags 填充）。
-func NewBuildInfo() buildinfo.BuildInfo {
-	return buildinfo.BuildInfo{Version: version, Commit: commit, Date: date}
+// NewBuildInfo 返回编译期注入的版本信息——lynx v1.20.0 框架级 buildinfo
+// 包（ldflags 唯一注入目标，构建脚本经 lynx/buildinfo.* 三元组注入），
+// /v1/server/health/version 与框架 debug /version 同源。
+func NewBuildInfo() lynxbuildinfo.BuildInfo {
+	return lynx.BuildInfo()
 }
 
 // NewComponents 返回服务注册顺序：grpc → gateway → realtime-subscriber
@@ -131,9 +124,9 @@ func NewBuildInfo() buildinfo.BuildInfo {
 // cleanup（DB/Redis 等底层资源）不注册进 Lynx，在 runner.RunE()
 // 返回后由 main 统一执行。
 func NewComponents(
-	grpcServer *lynxgrpc.Server,
+	grpcServer *runtime.GRPCAPIService,
 	gatewayServer *runtime.GRPCGatewayServer,
-	realtimeSubscriber *RealtimeSubscriberService,
+	realtimeSubscriber *bootkit.RunnerService,
 	metricsServer *runtime.MetricsServer,
 	debugServer *lynxdebug.Service,
 ) []lynx.Service {
@@ -144,6 +137,12 @@ func NewComponents(
 		metricsServer,
 		debugServer,
 	}
+}
+
+// newRealtimeSubscriber 把 RealtimeFanout 端口包成 lynx actor（壳样板收敛于
+// bootkit.RunnerService，与 cmd/worker 的 outbox-worker 同款）。
+func newRealtimeSubscriber(sub shared.RealtimeFanout, logger *slog.Logger) *bootkit.RunnerService {
+	return bootkit.NewRunnerService("realtime-subscriber", sub, logger)
 }
 
 // NewSchemaManager 构造桥接了 documentdb internalIDCache 失效回调的 schema

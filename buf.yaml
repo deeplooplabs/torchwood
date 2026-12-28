@@ -4,7 +4,10 @@ deps:
   - buf.build/googleapis/googleapis
   - buf.build/bufbuild/protovalidate
   - buf.build/grpc-ecosystem/grpc-gateway
-  - buf.build/lynx-go/grpcapi
+  # grpcapi 的 policy.proto 声明语法归库持有（lynxland/grpcapi），label 与
+  # go.mod 的库 tag 配对升级；其 Go 类型由 github.com/lynxland/grpcapi/genproto
+  # 提供，不在本仓生成（见 buf.gen.yaml）。
+  - buf.build/lynxland/grpcapi
 modules:
   - path: proto
 lint:

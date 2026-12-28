@@ -1,14 +1,7 @@
 import { useState } from "react";
-import {
-  useNavigate,
-  useParams,
-  useOutletContext,
-} from "react-router-dom";
-import {
-  useQuery,
-  useMutation,
-  useQueryClient,
-} from "@tanstack/react-query";
+import { useNavigate, useParams } from "@tanstack/react-router";
+import { useOutletContext } from "@/router/outlet-context";
+import { useCommand, useRecord } from "@lynxland/uikit-core";
 import { toast } from "sonner";
 import {
   Settings2,
@@ -23,17 +16,18 @@ import {
   type CollectionOutletContext,
 } from "@/routes/databases/CollectionLayout";
 import {
-  getDatabase,
-  getCollection,
-  createCollection,
-  updateCollection,
-  createAttribute,
-  createIndex,
-  deleteAttribute,
-  deleteIndex,
-  type Collection,
-  type Attribute,
-} from "@/api/databases";
+  addCollectionAttributeCommand,
+  addCollectionIndexCommand,
+  collectionsResource,
+  createCollectionCommand,
+  databasesResource,
+  removeCollectionAttributeCommand,
+  removeCollectionIndexCommand,
+  updateCollectionPermissionsCommand,
+  updateCollectionSettingsCommand,
+} from "@/kit/databases";
+import { describeApiError } from "@/kit/errors";
+import { useAuth } from "@/hooks/useAuth";
 import {
   useAdminRole,
   isPlatformAdmin,
@@ -66,32 +60,41 @@ import {
 } from "./components";
 
 export function CollectionNewPage() {
-  const { dbId } = useParams<{ dbId: string }>();
+  const { dbId } = useParams({ strict: false });
   const navigate = useNavigate();
-  const queryClient = useQueryClient();
+  const { projectId } = useAuth();
   const { role } = useAdminRole();
   const [name, setName] = useState("");
   const [id, setId] = useState("");
   const [permissions, setPermissions] = useState<string[]>([]);
 
-  // 父资源（Database）不存在时渲染 NotFound（R11-P2-9）。
-  const { data: database, isLoading: dbLoading, isError: dbError } = useQuery({
-    queryKey: ["databases", dbId],
-    queryFn: () => getDatabase(dbId!),
-    enabled: !!dbId,
+  // 父资源（Database）不存在时渲染 NotFound（R11-P2-9）。详情读换轨
+  // useRecord（子视图 kit 化批）：id 未就绪即停用（与旧 enabled 同义）。
+  const databaseRecord = useRecord(databasesResource, {
+    id: dbId ?? undefined,
+    scope: { projectId: projectId ?? undefined },
   });
+  const database = databaseRecord.data;
+  const dbLoading = databaseRecord.status === "loading";
+  const dbError = databaseRecord.status === "error";
 
-  const mutation = useMutation({
-    mutationFn: () =>
-      createCollection(dbId!, {
-        id: id || name.toLowerCase().replace(/\s+/g, "_"),
-        name,
-        permissions: permissions.length > 0 ? permissions : undefined,
-      }),
-    onSuccess: (coll) => {
-      toast.success("Collection 创建成功");
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId] });
-      navigate(`/console/databases/${dbId}/collections/${coll.id}`);
+  // 命令化：schema 定义表单的提交形收敛（ID 空则从名称派生、权限空不发送）
+  // 在 descriptor run 内；ok 后失效 = kit collections 键 + 存量前缀
+  //（resource.legacyKeys 声明，§12.10-②）。0.4.0 类型执法：显式命令 scope
+  // 必须覆盖声明键全集；参数/项目未就绪时命令不可达（下方 NotFound 兜底），
+  // scope 缺省走 Provider 解析链。
+  const commandScope = projectId && dbId ? { projectId, dbId } : undefined;
+  const create = useCommand(createCollectionCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Collection created");
+        navigate({ to: `/console/databases/${dbId}/collections/${result.payload.id}` });
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -100,19 +103,19 @@ export function CollectionNewPage() {
 
   return (
     <FormPageWrapper
-      title="新建 Collection"
+      title="New Collection"
       backTo={`/console/databases/${dbId}`}
-      backLabel="返回 Database"
-      submitLabel="创建"
+      backLabel="Back to database"
+      submitLabel="Create"
       onSubmit={(e) => {
         e.preventDefault();
-        mutation.mutate();
+        create.mutate({ dbId: dbId!, id, name, permissions });
       }}
-      loading={mutation.isPending}
+      loading={create.pending}
       submitDisabled={!isPlatformAdmin(role)}
     >
-      <FormField id="name" label="名称" value={name} onChange={setName} required placeholder="posts" />
-      <FormField id="id" label="ID（可选）" value={id} onChange={setId} placeholder="posts" />
+      <FormField id="name" label="Name" value={name} onChange={setName} required placeholder="posts" />
+      <FormField id="id" label="ID (optional)" value={id} onChange={setId} placeholder="posts" />
       <div className="pt-2 border-t">
         <PermissionEditor permissions={permissions} onChange={setPermissions} />
       </div>
@@ -122,7 +125,7 @@ export function CollectionNewPage() {
 
 export function CollectionDetailPage() {
   const { dbId, collId } = useOutletContext<CollectionOutletContext>();
-  const queryClient = useQueryClient();
+  const { projectId } = useAuth();
   const { role } = useAdminRole();
   const tz = useUserTimezone();
   const [attrDialogOpen, setAttrDialogOpen] = useState(false);
@@ -130,77 +133,102 @@ export function CollectionDetailPage() {
   const [permDialogOpen, setPermDialogOpen] = useState(false);
   const [settingsDialogOpen, setSettingsDialogOpen] = useState(false);
 
-  const { data: collection, isLoading } = useQuery({
-    queryKey: ["collections", dbId, collId],
-    queryFn: () => getCollection(dbId, collId),
+  // 详情读换轨 useRecord（子视图 kit 化批）：schema 编辑器六命令的缺省
+  // 失效（同资源全 kind）现打在本 record 键上，编辑后详情自刷新。
+  const collectionRecord = useRecord(collectionsResource, {
+    id: collId,
+    scope: { projectId: projectId ?? undefined, dbId },
   });
+  const collection = collectionRecord.data;
+  const isLoading = collectionRecord.status === "loading";
 
-  const updatePerms = useMutation({
-    mutationFn: (input: { permissions: string[] }) =>
-      updateCollection(dbId, collId, input),
-    onSuccess: () => {
-      toast.success("权限已更新");
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId, collId] });
-      setPermDialogOpen(false);
+  // 命令接线（§12.3）：schema 编辑器写路径挂 collections 资源——失效 =
+  // kit collections 键（同资源缺省全 kind：列表 collection 与详情 record
+  // 一并刷新）；提交形收敛（索引 orders 全 asc）在 descriptor run 内。
+  // toast 单源 onSettled。
+  // 0.4.0 类型执法：显式命令 scope 必须覆盖声明键全集（dbId/collId 由布局
+  // 路由上下文保证非空）；项目未就绪时命令不可达，走 Provider 解析链。
+  const commandScope = projectId ? { projectId, dbId, collId } : undefined;
+
+  const updatePerms = useCommand(updateCollectionPermissionsCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Permissions updated");
+        setPermDialogOpen(false);
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const addAttribute = useMutation({
-    mutationFn: (input: {
-      key: string;
-      type: string;
-      size?: number;
-      required: boolean;
-      array: boolean;
-    }) => createAttribute(dbId, collId, input),
-    onSuccess: () => {
-      toast.success("Attribute 已添加");
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId, collId] });
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId] });
-      setAttrDialogOpen(false);
+  const addAttribute = useCommand(addCollectionAttributeCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Attribute added");
+        setAttrDialogOpen(false);
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const addIndex = useMutation({
-    mutationFn: (input: { id: string; type: string; attributes: string[] }) =>
-      createIndex(dbId, collId, {
-        ...input,
-        orders: input.attributes.map(() => "asc"),
-      }),
-    onSuccess: () => {
-      toast.success("Index 已添加");
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId, collId] });
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId] });
-      setIndexDialogOpen(false);
+  const addIndex = useCommand(addCollectionIndexCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Index added");
+        setIndexDialogOpen(false);
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const removeAttribute = useMutation({
-    mutationFn: (attr: Attribute) => deleteAttribute(dbId, collId, attr.key),
-    onSuccess: () => {
-      toast.success("Attribute 已删除");
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId, collId] });
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId] });
+  const removeAttribute = useCommand(removeCollectionAttributeCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Attribute deleted");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const removeIndex = useMutation({
-    mutationFn: (index: Collection["indexes"][number]) => deleteIndex(dbId, collId, index.id),
-    onSuccess: () => {
-      toast.success("Index 已删除");
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId, collId] });
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId] });
+  const removeIndex = useCommand(removeCollectionIndexCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Index deleted");
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
-  const updateSettings = useMutation({
-    mutationFn: (input: { name?: string; disabled?: boolean }) =>
-      updateCollection(dbId, collId, input),
-    onSuccess: () => {
-      toast.success("集合设置已更新");
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId, collId] });
-      queryClient.invalidateQueries({ queryKey: ["collections", dbId] });
-      setSettingsDialogOpen(false);
+  const updateSettings = useCommand(updateCollectionSettingsCommand, {
+    scope: commandScope,
+    onSettled: (result, failure) => {
+      if (result?.status === "ok") {
+        toast.success("Collection settings updated");
+        setSettingsDialogOpen(false);
+      } else if (result) {
+        toast.error(result.message);
+      } else if (failure) {
+        toast.error(describeApiError(failure));
+      }
     },
   });
 
@@ -222,7 +250,7 @@ export function CollectionDetailPage() {
           <CollectionStatCard icon={Hash} label="Indexes" value={collection.indexes.length} />
           <CollectionStatCard
             icon={Calendar}
-            label="创建时间"
+            label="Created"
             value={formatDate(collection.created_at, tz)}
           />
         </div>
@@ -232,10 +260,10 @@ export function CollectionDetailPage() {
             <div>
               <CardTitle className="flex items-center gap-2 text-base">
                 <Settings2 className="h-4 w-4" />
-                集合设置
+                Collection settings
               </CardTitle>
               <p className="mt-1 text-sm text-muted-foreground">
-                名称与可用状态；停用后客户端不可读写该集合
+                Name and availability; clients cannot read or write a disabled collection
               </p>
             </div>
             <Button
@@ -245,22 +273,22 @@ export function CollectionDetailPage() {
               disabled={readonly}
             >
               <Settings2 className="mr-1 h-4 w-4" />
-              编辑
+              Edit
             </Button>
           </CardHeader>
           <CardContent>
             <dl className="grid gap-4 sm:grid-cols-2">
               <div>
-                <dt className="text-sm text-muted-foreground">名称</dt>
+                <dt className="text-sm text-muted-foreground">Name</dt>
                 <dd className="mt-1 font-medium">{collection.name}</dd>
               </div>
               <div>
-                <dt className="text-sm text-muted-foreground">状态</dt>
+                <dt className="text-sm text-muted-foreground">Status</dt>
                 <dd className="mt-1">
                   {collection.disabled ? (
-                    <Badge variant="destructive">已停用</Badge>
+                    <Badge variant="destructive">Disabled</Badge>
                   ) : (
-                    <Badge variant="secondary">启用</Badge>
+                    <Badge variant="secondary">Enabled</Badge>
                   )}
                 </dd>
               </div>
@@ -273,15 +301,16 @@ export function CollectionDetailPage() {
             <div>
               <CardTitle className="flex items-center gap-2 text-base">
                 <Shield className="h-4 w-4" />
-                权限规则
+                Permission rules
               </CardTitle>
               <p className="mt-1 text-sm text-muted-foreground">
-                集合级权限；无文档级权限的文档将回退到此规则
+                Collection-level permissions; documents without document-level permissions fall
+                back to these rules
               </p>
             </div>
             <Button size="sm" variant="outline" onClick={() => setPermDialogOpen(true)} disabled={readonly}>
               <Settings2 className="mr-1 h-4 w-4" />
-              编辑
+              Edit
             </Button>
           </CardHeader>
           <CardContent>
@@ -295,7 +324,7 @@ export function CollectionDetailPage() {
               </div>
             ) : (
               <p className="text-sm text-muted-foreground">
-                未设置自定义权限规则，使用系统默认策略。
+                No custom permission rules; the system default policy applies.
               </p>
             )}
           </CardContent>
@@ -305,14 +334,24 @@ export function CollectionDetailPage() {
           <AttributeList
             attributes={collection.attributes}
             onAdd={() => setAttrDialogOpen(true)}
-            onRemove={readonly ? undefined : (attr) => removeAttribute.mutate(attr)}
+            onRemove={
+              readonly
+                ? undefined
+                : (attr) =>
+                    removeAttribute.mutate({ dbId, collId, key: attr.key })
+            }
             disabled={readonly}
           />
           <IndexList
             indexes={collection.indexes}
             canAdd={collection.attributes.length > 0}
             onAdd={() => setIndexDialogOpen(true)}
-            onRemove={readonly ? undefined : (index) => removeIndex.mutate(index)}
+            onRemove={
+              readonly
+                ? undefined
+                : (index) =>
+                    removeIndex.mutate({ dbId, collId, indexId: index.id })
+            }
             disabled={readonly}
           />
         </div>
@@ -321,30 +360,30 @@ export function CollectionDetailPage() {
       <AddAttributeDialog
         open={attrDialogOpen}
         onOpenChange={setAttrDialogOpen}
-        loading={addAttribute.isPending}
-        onSubmit={(input) => addAttribute.mutate(input)}
+        loading={addAttribute.pending}
+        onSubmit={(input) => addAttribute.mutate({ dbId, collId, ...input })}
       />
       <AddIndexDialog
         open={indexDialogOpen}
         onOpenChange={setIndexDialogOpen}
-        loading={addIndex.isPending}
+        loading={addIndex.pending}
         attributes={collection.attributes}
-        onSubmit={(input) => addIndex.mutate(input)}
+        onSubmit={(input) => addIndex.mutate({ dbId, collId, ...input })}
       />
       <EditPermissionsDialog
         open={permDialogOpen}
         onOpenChange={setPermDialogOpen}
-        loading={updatePerms.isPending}
+        loading={updatePerms.pending}
         initialPermissions={collection.permissions}
-        onSubmit={(perms) => updatePerms.mutate({ permissions: perms })}
+        onSubmit={(perms) => updatePerms.mutate({ dbId, collId, permissions: perms })}
       />
       <EditCollectionDialog
         open={settingsDialogOpen}
         onOpenChange={setSettingsDialogOpen}
-        loading={updateSettings.isPending}
+        loading={updateSettings.pending}
         initialName={collection.name}
         initialDisabled={collection.disabled ?? false}
-        onSubmit={(input) => updateSettings.mutate(input)}
+        onSubmit={(input) => updateSettings.mutate({ dbId, collId, ...input })}
       />
     </>
   );

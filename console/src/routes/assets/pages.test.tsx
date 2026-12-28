@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { TestRouter } from "@/test-utils/TestRouter";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { AssetDefsListPage, AssetDefDetailPage, UserAssetsPage } from "./pages";
 
@@ -28,15 +28,25 @@ vi.mock("@/api/assets", () => ({
   listDefHolders: vi.fn(),
 }));
 
-import { getAssetDef, listAssetDefs, listDefHolders, listUserAssets, listUserLedger } from "@/api/assets";
+import {
+  getAssetDef,
+  listAssetDefs,
+  listDefHolders,
+  listUserAssets,
+  listUserLedger,
+  deleteAssetDef,
+} from "@/api/assets";
 
-function wrap(ui: ReactNode) {
+async function wrap(ui: ReactNode) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  const result = render(
     <QueryClientProvider client={client}>
-      <MemoryRouter>{ui}</MemoryRouter>
+      <TestRouter routes={[{ path: "/*", element: ui }]} />
     </QueryClientProvider>
   );
+  // TanStack RouterProvider 首帧异步挂载——flush 微任务后再交还同步查询
+  await act(async () => {});
+  return result;
 }
 
 describe("AssetDefsListPage", () => {
@@ -44,6 +54,21 @@ describe("AssetDefsListPage", () => {
     vi.mocked(listAssetDefs).mockReset();
   });
   afterEach(() => cleanup());
+
+  // useCollection 的 from 锚定真实路由 id（/console/assets）——列表页测试
+  // 用真实路径挂载（api-keys pages.test.tsx 同款）。
+  async function renderListPage() {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <TestRouter
+          routes={[{ path: "/console/assets", element: <AssetDefsListPage /> }]}
+          initialEntries={["/console/assets"]}
+        />
+      </QueryClientProvider>
+    );
+    await act(async () => {});
+  }
 
   it("列出定义且无 Grant/Consume/Transfer 写入口", async () => {
     vi.mocked(listAssetDefs).mockResolvedValue({
@@ -59,12 +84,70 @@ describe("AssetDefsListPage", () => {
         },
       ],
     });
-    wrap(<AssetDefsListPage />);
+    await renderListPage();
     expect(await screen.findByText("gold")).toBeTruthy();
     expect(screen.queryByText(/Grant/i)).toBeNull();
     expect(screen.queryByText(/Consume/i)).toBeNull();
     expect(screen.queryByText(/Transfer/i)).toBeNull();
-    expect(screen.getByText("查询用户资产")).toBeTruthy();
+    expect(screen.getByText("Query user assets")).toBeTruthy();
+  });
+
+  it("URL 即真相：默认页大小/翻页游标透传 listAssetDefs（page_token）", async () => {
+    vi.mocked(listAssetDefs).mockResolvedValue({
+      rows: [
+        {
+          id: "d1",
+          code: "gold",
+          name: "金币",
+          class: "currency",
+          decimals: 0,
+          status: "active",
+          created_at: "2026-08-20T00:00:00Z",
+        },
+      ],
+      nextPageToken: "tok-2",
+    });
+    await renderListPage();
+    await screen.findByText("gold");
+    // defaultSize 20 = 旧页默认；首次请求无 token，sort_order 落服务端默认 DESC
+    expect(listAssetDefs).toHaveBeenLastCalledWith(
+      expect.objectContaining({ pageSize: 20, pageToken: undefined, sortOrder: undefined })
+    );
+    // 下一页 → 游标 push 进 URL → 请求带 page_token
+    fireEvent.click(screen.getByRole("button", { name: "Next" }));
+    await waitFor(() =>
+      expect(listAssetDefs).toHaveBeenLastCalledWith(
+        expect.objectContaining({ pageToken: "tok-2" })
+      )
+    );
+  });
+
+  // 写路径锚（§12.3）：行删确认走 useCommand——api 收到 SKIP 且成功路径不抛。
+  it("行删除确认走 useCommand（skipToast + 结果 ok 不抛）", async () => {
+    vi.mocked(listAssetDefs).mockResolvedValue({
+      rows: [
+        {
+          id: "d1",
+          code: "gold",
+          name: "金币",
+          class: "currency",
+          decimals: 0,
+          status: "active",
+          created_at: "2026-08-20T00:00:00Z",
+        },
+      ],
+      nextPageToken: undefined,
+    });
+    vi.mocked(deleteAssetDef).mockResolvedValue(undefined);
+    await renderListPage();
+    await screen.findByText("gold");
+    fireEvent.click(screen.getByRole("button", { name: "Delete" }));
+    // torchwood 存量确认壳：确认钮与触发钮同名，scope 到对话框内
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Delete" }));
+    await waitFor(() =>
+      expect(deleteAssetDef).toHaveBeenCalledWith("d1", { __skipToast: true })
+    );
   });
 });
 
@@ -75,10 +158,10 @@ describe("UserAssetsPage", () => {
   });
   afterEach(() => cleanup());
 
-  it("只读查询表单，无资产写按钮", () => {
-    wrap(<UserAssetsPage />);
-    expect(screen.getByLabelText("用户 ID")).toBeTruthy();
-    expect(screen.getByText("查询")).toBeTruthy();
+  it("只读查询表单，无资产写按钮", async () => {
+    await wrap(<UserAssetsPage />);
+    expect(screen.getByLabelText("User ID")).toBeTruthy();
+    expect(screen.getByText("Query")).toBeTruthy();
     expect(screen.queryByRole("button", { name: /grant/i })).toBeNull();
     expect(screen.queryByRole("button", { name: /consume/i })).toBeNull();
   });
@@ -96,19 +179,31 @@ describe("UserAssetsPage", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/console/assets/users?owner=u1"]}>
-          <UserAssetsPage />
-        </MemoryRouter>
+        <TestRouter
+          initialEntries={["/console/assets/users?owner=u1"]}
+          routes={[{ path: "/console/assets/users", element: <UserAssetsPage /> }]}
+        />
       </QueryClientProvider>
     );
+    await act(async () => {});
     expect(await screen.findByText("gold")).toBeTruthy();
     expect(await screen.findByText("金币")).toBeTruthy();
     expect(screen.getByText("100")).toBeTruthy();
-    expect(screen.getByText("查询项目：")).toBeTruthy();
+    expect(screen.getByText("Querying project:")).toBeTruthy();
     expect(screen.getByText("proj-1")).toBeTruthy();
-    expect(listUserAssets).toHaveBeenCalledWith("u1", { pageSize: 20, pageToken: "" });
-    expect(listUserLedger).toHaveBeenCalledWith("u1", { pageSize: 20, pageToken: "" });
-    expect((screen.getByLabelText("用户 ID") as HTMLInputElement).value).toBe("u1");
+    // kit 窗口方言：首屏 cursor undefined（旧页传 ""——api 层 pageQuery 等价归一）；
+    // ascending/defCode 过滤缺省 undefined 随 scope 对象键缺省透传。
+    expect(listUserAssets).toHaveBeenCalledWith("u1", {
+      pageSize: 20,
+      pageToken: undefined,
+    });
+    expect(listUserLedger).toHaveBeenCalledWith("u1", {
+      pageSize: 20,
+      pageToken: undefined,
+      defCode: undefined,
+      ascending: undefined,
+    });
+    expect((screen.getByLabelText("User ID") as HTMLInputElement).value).toBe("u1");
   });
 
   it("持有支持当前页内按 code/名称搜索", async () => {
@@ -128,26 +223,28 @@ describe("UserAssetsPage", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/console/assets/users?owner=u1"]}>
-          <UserAssetsPage />
-        </MemoryRouter>
+        <TestRouter
+          initialEntries={["/console/assets/users?owner=u1"]}
+          routes={[{ path: "/console/assets/users", element: <UserAssetsPage /> }]}
+        />
       </QueryClientProvider>
     );
+    await act(async () => {});
     expect(await screen.findByText("金币")).toBeTruthy();
     expect(screen.getByText("貔貅")).toBeTruthy();
 
     // 按 code 片段搜索：只留 cdx_pixiu 行
-    fireEvent.change(screen.getByPlaceholderText(/当前页内搜索/), { target: { value: "cdx" } });
+    fireEvent.change(screen.getByPlaceholderText(/Search code \/ name \/ class/), { target: { value: "cdx" } });
     expect(screen.getByText("貔貅")).toBeTruthy();
     expect(screen.queryByText("金币")).toBeNull();
-    expect(screen.queryByText("当前页无匹配项")).toBeNull();
+    expect(screen.queryByText("No matches on this page")).toBeNull();
 
     // 按中文名称搜索：只留 gold 行；无匹配显示占位提示
-    fireEvent.change(screen.getByPlaceholderText(/当前页内搜索/), { target: { value: "金币" } });
+    fireEvent.change(screen.getByPlaceholderText(/Search code \/ name \/ class/), { target: { value: "金币" } });
     expect(screen.getByText("金币")).toBeTruthy();
     expect(screen.queryByText("貔貅")).toBeNull();
-    fireEvent.change(screen.getByPlaceholderText(/当前页内搜索/), { target: { value: "nope" } });
-    expect(screen.getByText("当前页无匹配项")).toBeTruthy();
+    fireEvent.change(screen.getByPlaceholderText(/Search code \/ name \/ class/), { target: { value: "nope" } });
+    expect(screen.getByText("No matches on this page")).toBeTruthy();
     expect(screen.queryByText("金币")).toBeNull();
   });
 
@@ -181,23 +278,25 @@ describe("UserAssetsPage", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/console/assets/users?owner=u1"]}>
-          <UserAssetsPage />
-        </MemoryRouter>
+        <TestRouter
+          initialEntries={["/console/assets/users?owner=u1"]}
+          routes={[{ path: "/console/assets/users", element: <UserAssetsPage /> }]}
+        />
       </QueryClientProvider>
     );
+    await act(async () => {});
     // radix Tabs 内容懒渲染：先切到流水 tab 再断言（radix Trigger 依赖
     // pointer 序列，jsdom 里需先 mouseDown 再 click 才会激活）。
-    const ledgerTab = screen.getByRole("tab", { name: "流水" });
+    const ledgerTab = screen.getByRole("tab", { name: "Ledger" });
     fireEvent.mouseDown(ledgerTab);
     fireEvent.click(ledgerTab);
-    expect(await screen.findByText("发放")).toBeTruthy();
-    expect(screen.getByText("消耗")).toBeTruthy();
+    expect(await screen.findByText("Grant")).toBeTruthy();
+    expect(screen.getByText("Consume")).toBeTruthy();
     expect(screen.getAllByText("玉").length).toBe(2);
     expect(screen.getAllByText("+6").length).toBe(1);
     expect(screen.getByText("-2")).toBeTruthy();
     expect(screen.getByText("19")).toBeTruthy();
-    expect(screen.getByText("变动后余额")).toBeTruthy();
+    expect(screen.getByText("Balance after")).toBeTruthy();
   });
 
   it("流水支持排序切换与按资产过滤，变更后回第一页", async () => {
@@ -212,21 +311,23 @@ describe("UserAssetsPage", () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/console/assets/users?owner=u1"]}>
-          <UserAssetsPage />
-        </MemoryRouter>
+        <TestRouter
+          initialEntries={["/console/assets/users?owner=u1"]}
+          routes={[{ path: "/console/assets/users", element: <UserAssetsPage /> }]}
+        />
       </QueryClientProvider>
     );
-    const ledgerTab = screen.getByRole("tab", { name: "流水" });
+    await act(async () => {});
+    const ledgerTab = screen.getByRole("tab", { name: "Ledger" });
     fireEvent.mouseDown(ledgerTab);
     fireEvent.click(ledgerTab);
-    await screen.findByText("全部资产");
+    await screen.findByText("All assets");
 
-    // 排序切换：desc → asc，分页回第一页
-    fireEvent.click(screen.getByRole("button", { name: /最新在前/ }));
+    // 排序切换：desc → asc，分页回第一页（ascending 以 "1" 编码进 scope，适配器解码为 true）
+    fireEvent.click(screen.getByRole("button", { name: /Newest first/ }));
     await vi.waitFor(() => {
       expect(listUserLedger).toHaveBeenLastCalledWith("u1", {
-        pageSize: 20, pageToken: "", defCode: undefined, ascending: true,
+        pageSize: 20, pageToken: undefined, defCode: undefined, ascending: true,
       });
     });
 
@@ -238,7 +339,7 @@ describe("UserAssetsPage", () => {
     fireEvent.click(option);
     await vi.waitFor(() => {
       expect(listUserLedger).toHaveBeenLastCalledWith("u1", {
-        pageSize: 20, pageToken: "", defCode: "jade", ascending: true,
+        pageSize: 20, pageToken: undefined, defCode: "jade", ascending: true,
       });
     });
   });
@@ -251,17 +352,17 @@ describe("AssetDefDetailPage 用户持有列表", () => {
   });
   afterEach(() => cleanup());
 
-  function renderDetail() {
+  async function renderDetail() {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(
       <QueryClientProvider client={client}>
-        <MemoryRouter initialEntries={["/console/assets/defs/d1"]}>
-          <Routes>
-            <Route path="/console/assets/defs/:id" element={<AssetDefDetailPage />} />
-          </Routes>
-        </MemoryRouter>
+        <TestRouter
+          initialEntries={["/console/assets/defs/d1"]}
+          routes={[{ path: "/console/assets/defs/:id", element: <AssetDefDetailPage /> }]}
+        />
       </QueryClientProvider>
     );
+    await act(async () => {});
   }
 
   it("详情下方列出该定义的持有（UserID / 数量）并对接服务端分页", async () => {
@@ -280,14 +381,15 @@ describe("AssetDefDetailPage 用户持有列表", () => {
       ],
       nextPageToken: "tok-1",
     });
-    renderDetail();
-    expect(await screen.findByText("用户持有（只读）")).toBeTruthy();
+    await renderDetail();
+    expect(await screen.findByText("User holdings (read-only)")).toBeTruthy();
     expect(screen.getByText("u1")).toBeTruthy();
     expect(screen.getByText("u2")).toBeTruthy();
+    // kit 窗口方言：首屏 cursor undefined（旧页传 ""——api 层 pageQuery 等价归一）
     expect(listDefHolders).toHaveBeenCalledWith("d1", {
       ownerId: undefined,
       pageSize: 20,
-      pageToken: "",
+      pageToken: undefined,
     });
   });
 
@@ -301,16 +403,30 @@ describe("AssetDefDetailPage 用户持有列表", () => {
       status: "active",
     });
     vi.mocked(listDefHolders).mockResolvedValue({ rows: [] });
-    renderDetail();
-    await screen.findByText("用户持有（只读）");
-    fireEvent.change(screen.getByLabelText("用户 ID"), { target: { value: "u2" } });
-    fireEvent.click(screen.getByRole("button", { name: "查询" }));
+    await renderDetail();
+    await screen.findByText("User holdings (read-only)");
+    fireEvent.change(screen.getByLabelText("User ID"), { target: { value: "u2" } });
+    fireEvent.click(screen.getByRole("button", { name: "Query" }));
     await vi.waitFor(() => {
       expect(listDefHolders).toHaveBeenLastCalledWith("d1", {
         ownerId: "u2",
         pageSize: 20,
-        pageToken: "",
+        pageToken: undefined,
       });
     });
+  });
+
+  // 详情读换轨 kit record 槽（子视图 kit 化批）的 404 空态方言：适配器
+  // recordOrNull 把 404 收敛为 null → 页面 NotFound 直出（非 error 通道）。
+  it("详情 404 → NotFound 直出（record 槽 404→null 空态）", async () => {
+    vi.mocked(getAssetDef).mockRejectedValue(
+      Object.assign(new Error("req failed"), {
+        isAxiosError: true,
+        response: { status: 404, data: { error: { code: "NotFound", message: "gone" } } },
+      })
+    );
+    await renderDetail();
+    expect(await screen.findByText("Resource not found or has been deleted")).toBeTruthy();
+    expect(screen.queryByText("User holdings (read-only)")).toBeNull();
   });
 });
