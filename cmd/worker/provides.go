@@ -186,19 +186,20 @@ func newOutboxWorkerService(w *infraevents.OutboxWorker, logger *slog.Logger) *b
 }
 
 func NewComponents(worker *workerpkg.Worker, cleaner *workerpkg.ChunkCleaner, trimmer *workerpkg.StreamTrimmer, outbox *bootkit.RunnerService, paymentCloser *workerpkg.PaymentCloser, assetExpirer *workerpkg.AssetExpirer, subscriptionBiller *workerpkg.SubscriptionBiller, usageRollup *workerpkg.UsageRollupWorker, leaderboardsCleaner *workerpkg.LeaderboardsCleaner, leaderboardsSettler *workerpkg.LeaderboardsSettler, analyticsRollup *workerpkg.AnalyticsRollupWorker, analyticsMaintenance *workerpkg.AnalyticsMaintenanceWorker) []igniti.Unit {
+	// Adapt worker Run/Shutdown pairs to igniti v0.4's Up/Down Unit contract.
 	return []igniti.Unit{
-		igniti.Named("functions-worker", worker),
-		igniti.Named("chunk-cleaner", cleaner),
-		igniti.Named("stream-trimmer", trimmer),
+		igniti.Named("functions-worker", igniti.NewUnit(worker.Run, worker.Shutdown)),
+		igniti.Named("chunk-cleaner", igniti.NewUnit(cleaner.Run, cleaner.Shutdown)),
+		igniti.Named("stream-trimmer", igniti.NewUnit(trimmer.Run, trimmer.Shutdown)),
 		igniti.Named("outbox-worker", outbox),
-		igniti.Named("payment-closer", paymentCloser),
-		igniti.Named("asset-expirer", assetExpirer),
-		igniti.Named("subscription-biller", subscriptionBiller),
-		igniti.Named("usage-rollup", usageRollup),
-		igniti.Named("leaderboards-cleaner", leaderboardsCleaner),
-		igniti.Named("leaderboards-settler", leaderboardsSettler),
-		igniti.Named("analytics-rollup", analyticsRollup),
-		igniti.Named("analytics-maintenance", analyticsMaintenance),
+		igniti.Named("payment-closer", igniti.NewUnit(paymentCloser.Run, paymentCloser.Shutdown)),
+		igniti.Named("asset-expirer", igniti.NewUnit(assetExpirer.Run, assetExpirer.Shutdown)),
+		igniti.Named("subscription-biller", igniti.NewUnit(subscriptionBiller.Run, subscriptionBiller.Shutdown)),
+		igniti.Named("usage-rollup", igniti.NewUnit(usageRollup.Run, usageRollup.Shutdown)),
+		igniti.Named("leaderboards-cleaner", igniti.NewUnit(leaderboardsCleaner.Run, leaderboardsCleaner.Shutdown)),
+		igniti.Named("leaderboards-settler", igniti.NewUnit(leaderboardsSettler.Run, leaderboardsSettler.Shutdown)),
+		igniti.Named("analytics-rollup", igniti.NewUnit(analyticsRollup.Run, analyticsRollup.Shutdown)),
+		igniti.Named("analytics-maintenance", igniti.NewUnit(analyticsMaintenance.Run, analyticsMaintenance.Shutdown)),
 	}
 }
 

@@ -104,7 +104,7 @@ func NewBuildInfo() buildinfo.BuildInfo {
 // NewComponents 返回 igniti Unit 列表（同时作为启动顺序标识与关停归属标签）：
 // grpc → gateway → realtime-subscriber → metrics → debug。
 // igniti.Run 并发启动并在关停前预留排水窗口（readiness 摘流 + LB 摘除），
-// 关停阶段并发有界 Shutdown；各服务在窗口内仍保持在途处理能力。
+// 关停阶段并发有界 Down；各服务在窗口内仍保持在途处理能力。
 // cleanup（DB/Redis 等底层资源）由 runWithConfig 在 igniti.Run 返回后执行。
 func NewComponents(
 	grpcServer *runtime.GRPCAPIService,

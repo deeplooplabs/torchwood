@@ -19,8 +19,8 @@ import (
 
 // GRPCAPIService 是 grpcapi server.New 装配产物（gs）到 igniti.Unit 生命周期的
 // 适配器：grpc.Server 由 grpcapi server.New 装配（服务注册、拦截器链、启动期
-// 断言），listener 在构造期提前绑定（端口冲突同步暴露），Run/Shutdown 托管
-// Serve 与 GracefulStop。依赖健康同时注册进共享的 *igniti.Health（HTTP
+// 断言），listener 在构造期提前绑定（端口冲突同步暴露），Up/Down 委托 Run/Shutdown
+// 托管 Serve 与 GracefulStop。依赖健康同时注册进共享的 *igniti.Health（HTTP
 // /healthz/readiness 同源），gRPC grpc.health.v1 由轮询聚合（10s 周期、5s 限时，
 // 摘流期自动 NOT_SERVING）。
 type GRPCAPIService struct {
@@ -158,6 +158,12 @@ func (s *GRPCAPIService) Shutdown(ctx context.Context) error {
 	})
 	return s.shutErr
 }
+
+// Up adapts the service to igniti v0.4's Up/Down Unit contract.
+func (s *GRPCAPIService) Up(ctx context.Context) error { return s.Run(ctx) }
+
+// Down adapts the service to igniti v0.4's Up/Down Unit contract.
+func (s *GRPCAPIService) Down(ctx context.Context) error { return s.Shutdown(ctx) }
 
 func (s *GRPCAPIService) setServing(ok bool) {
 	st := grpc_health_v1.HealthCheckResponse_NOT_SERVING

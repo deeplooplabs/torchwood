@@ -15,9 +15,9 @@ type Runner interface {
 	Run(ctx context.Context) error
 }
 
-// RunnerService 把 Run(ctx) error 型后台消费端口适配为 igniti.Unit：
-// Run 阻塞运行底层消费循环；Shutdown 取消内部派生上下文并有界等待退出
-// （兼容与 Run 并发或 Run 返回后调用的 igniti 关停交错）。
+// RunnerService 把 Run(ctx) error 型后台消费端口适配为 igniti.Unit：Up/Down
+// 委托给 Run/Shutdown；Run 阻塞运行底层消费循环，Shutdown 取消内部派生上下文
+// 并有界等待退出（兼容与 Run 并发或 Run 返回后调用的 igniti 关停交错）。
 type RunnerService struct {
 	name   string
 	runner Runner
@@ -30,6 +30,12 @@ type RunnerService struct {
 }
 
 var _ igniti.Unit = (*RunnerService)(nil)
+
+// Up adapts RunnerService to igniti v0.4's Up/Down Unit contract.
+func (s *RunnerService) Up(ctx context.Context) error { return s.Run(ctx) }
+
+// Down adapts RunnerService to igniti v0.4's Up/Down Unit contract.
+func (s *RunnerService) Down(ctx context.Context) error { return s.Shutdown(ctx) }
 
 // NewRunnerService 构造后台消费服务壳。
 func NewRunnerService(name string, runner Runner, logger *slog.Logger) *RunnerService {
