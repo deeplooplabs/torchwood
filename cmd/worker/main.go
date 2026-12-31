@@ -13,7 +13,7 @@ import (
 	// time.LoadLocation；不依赖宿主 /usr/share/zoneinfo（与 cmd/server 同因）。
 	_ "time/tzdata"
 
-	"github.com/deeplooplabs/igniti"
+	"github.com/deeplooplabs/orbit"
 	"github.com/joho/godotenv"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -48,7 +48,7 @@ func run(args []string) error {
 	return runWithConfig(context.Background(), v, logger)
 }
 
-// runWithConfig：Wire 装配 → PreStart 钩子 → igniti.Run 托管全部后台 Unit。
+// runWithConfig：Wire 装配 → PreStart 钩子 → orbit.Run 托管全部后台 Unit。
 func runWithConfig(ctx context.Context, v *viper.Viper, logger *slog.Logger) error {
 	asm, cleanup, err := wireApp(v, logger)
 	if err != nil {
@@ -63,11 +63,11 @@ func runWithConfig(ctx context.Context, v *viper.Viper, logger *slog.Logger) err
 	}
 
 	// Worker 无需 LB 摘流窗口（仅消费队列与定时任务），仅需有界关停。
-	return igniti.Run(ctx, asm.units,
-		igniti.WithLogger(logger),
-		igniti.WithSignals(os.Interrupt, syscall.SIGTERM),
-		igniti.WithDrainTimeout(0),
-		igniti.WithShutdownTimeout(30*time.Second),
-		igniti.WithCloseTimeout(15*time.Second),
+	return orbit.Run(ctx, asm.units,
+		orbit.WithLogger(logger),
+		orbit.WithSignals(os.Interrupt, syscall.SIGTERM),
+		orbit.WithDrainTimeout(0),
+		orbit.WithShutdownTimeout(30*time.Second),
+		orbit.WithCloseTimeout(15*time.Second),
 	)
 }

@@ -5,14 +5,14 @@ import (
 	"net"
 	"net/http"
 
-	ignitihttp "github.com/deeplooplabs/igniti/contrib/builtin/http"
-	ignitiweb "github.com/deeplooplabs/igniti/contrib/web"
+	orbithttp "github.com/deeplooplabs/orbit/contrib/builtin/http"
+	orbitweb "github.com/deeplooplabs/orbit/contrib/web"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/config"
 )
 
 type MetricsServer struct {
-	*ignitihttp.Unit
+	*orbithttp.Unit
 }
 
 func NewMetricsServer(cfg *config.AppConfig) (*MetricsServer, error) {
@@ -24,7 +24,7 @@ func NewMetricsServer(cfg *config.AppConfig) (*MetricsServer, error) {
 	}
 	mux := http.NewServeMux()
 	mux.Handle("/metrics", promhttp.Handler())
-	srv, err := ignitiweb.NewServer(mux)
+	srv, err := orbitweb.NewServer(mux)
 	if err != nil {
 		return nil, err
 	}
@@ -32,5 +32,5 @@ func NewMetricsServer(cfg *config.AppConfig) (*MetricsServer, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &MetricsServer{ignitihttp.New(srv, ln)}, nil
+	return &MetricsServer{orbithttp.New(srv, ln)}, nil
 }

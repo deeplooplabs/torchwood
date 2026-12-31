@@ -14,8 +14,8 @@
 
 | 进程 | 入口 | 职责 | 启动期校验 |
 |------|------|------|-----------|
-| **server** | `cmd/server` | igniti 进程，监听四组端口：gRPC `127.0.0.1:9060`、HTTP `:9080`（grpc-gateway `/v1/*` + 自定义 serverhttp（Storage 上传下载、OAuth / Functions / Payments 回调、函数触发器公开路由）+ `/v1/realtime` WebSocket + Admin Console SPA `/console/` + landing 页）、metrics `127.0.0.1:9040`、debug `127.0.0.1:6060`（pprof + version）。装配在 `cmd/server/internal/runtime/`，Unit 列表 grpc → gateway → realtime-subscriber → metrics → debug | `security.jwt.secret` 必填；authz 策略语义断言失败即启动失败；`functions.dispatcher.url` 必填 |
-| **worker** | `cmd/worker` | 后台作业常驻进程，12 个 igniti Unit 组件（完整清单与节奏见 §1.2）：Functions 执行队列消费（内含孤儿恢复、执行记录清理、cron 调度、事件触发器消费）、outbox 事件分发、chunk 清理、Stream 修剪、支付关单、资产过期、订阅计费、用量聚合、leaderboards 结榜与清理、analytics rollup 与维护。与 server 共享 `app/domain/infra`，Wire 装配独立、无 `api` 层 | `data.database.source` 必填；`functions.dispatcher.url` 必填；主密钥强度校验与 server 同口径 |
+| **server** | `cmd/server` | orbit 进程，监听四组端口：gRPC `127.0.0.1:9060`、HTTP `:9080`（grpc-gateway `/v1/*` + 自定义 serverhttp（Storage 上传下载、OAuth / Functions / Payments 回调、函数触发器公开路由）+ `/v1/realtime` WebSocket + Admin Console SPA `/console/` + landing 页）、metrics `127.0.0.1:9040`、debug `127.0.0.1:6060`（pprof + version）。装配在 `cmd/server/internal/runtime/`，Unit 列表 grpc → gateway → realtime-subscriber → metrics → debug | `security.jwt.secret` 必填；authz 策略语义断言失败即启动失败；`functions.dispatcher.url` 必填 |
+| **worker** | `cmd/worker` | 后台作业常驻进程，12 个 orbit Unit 组件（完整清单与节奏见 §1.2）：Functions 执行队列消费（内含孤儿恢复、执行记录清理、cron 调度、事件触发器消费）、outbox 事件分发、chunk 清理、Stream 修剪、支付关单、资产过期、订阅计费、用量聚合、leaderboards 结榜与清理、analytics rollup 与维护。与 server 共享 `app/domain/infra`，Wire 装配独立、无 `api` 层 | `data.database.source` 必填；`functions.dispatcher.url` 必填；主密钥强度校验与 server 同口径 |
 | **dispatcher** | `cmd/dispatcher` | Functions 执行常驻进程（仓库根 `dispatcher/`），**唯一 docker.sock 持有方**：Build / Execute / RemoveImage 全部 daemon 操作经它分发，resident 实例池 + 租约认领，多节点模型（node_id + Redis registry + 执行路由）。`:9070` 单 HTTP API 面（`POST /v1/dispatch/*`；`GET /healthz`、`GET /metrics` 豁免共享密钥）。零 Postgres 依赖（仅 Redis + docker.sock） | `routing_mode` 值合法性；`registry` 模式要求 `registry_push=true` 且 `node_url` 非空（§7.2） |
 | **packer** | `cmd/packer` | git 部署源打包常驻进程（仓库根 `packer/`）：专职承载不可信 git 输入的重资源操作（浅克隆 + worktree 核算 + 子目录物化为 zip 回传 server），把 `url@ref[:directory]` 归一为与 zip 源同构的代码包；server / worker 零 git 流量。无 Redis / DB / docker 依赖。`:9071` 单 HTTP API 面（`POST /v1/pack/git` + `/healthz`） | `functions.packer.url` 为空 = git 部署源未启用（app 层报明确错误，zip 源不受影响） |
 | **torchwood CLI** | `cmd/torchwood` | `bin/torchwood`，经 `sdk/go/server` 的 InvokeJSON 按 protoregistry 动态分发调用 Server API（不直连 genproto）；命令实现随仓库根 `cli/`；退出码契约 0 成功 / 1 参数与校验错 / 2=40x / 3=5xx / 4=429。部署期作业（`admin sync-roles-sig`）与项目级备份（`admin export` / `admin import`）直连元数据库、不经 API 面 | `TORCHWOOD_CLI_*` 环境覆盖 |
@@ -40,11 +40,11 @@ mise run dev:worker   # go run ./cmd/worker
 | `:9070` | dispatcher HTTP（分发 API + healthz + metrics） | `functions.dispatcher.addr` |
 | `:9071` | packer HTTP（打包 API + healthz，与 dispatcher 缺省端口错开） | `functions.packer.addr` |
 
-关停行为：server 注入 `igniti.WithDrainTimeout`（§4.3）与 `igniti.WithShutdownTimeout(30s)`；worker 无排水窗口（无 LB 摘流面，`DrainTimeout=0`），仅 `WithShutdownTimeout(30s)` 有界关停。`igniti.Run` 先并发执行所有 Unit 的 `Shutdown` 并等待 `Run` 退出，再关 `Closers`；`runWithConfig` 的 `defer cleanup()`（关闭 DB / Redis 连接池等）在 `igniti.Run` 返回后执行——所有服务停止之后才关连接池，不掐排水期在途请求的连接。
+关停行为：server 注入 `orbit.WithDrainTimeout`（§4.3）与 `orbit.WithShutdownTimeout(30s)`；worker 无排水窗口（无 LB 摘流面，`DrainTimeout=0`），仅 `WithShutdownTimeout(30s)` 有界关停。`orbit.Run` 先并发执行所有 Unit 的 `Shutdown` 并等待 `Run` 退出，再关 `Closers`；`runWithConfig` 的 `defer cleanup()`（关闭 DB / Redis 连接池等）在 `orbit.Run` 返回后执行——所有服务停止之后才关连接池，不掐排水期在途请求的连接。
 
 ### 1.2 worker 常驻作业清单（12 组件）
 
-组件集合由 `cmd/worker/provides.go` 的 `NewComponents` 固定为 12 个 igniti Unit：functions-worker、chunk-cleaner、stream-trimmer、outbox-worker、payment-closer、asset-expirer、subscription-biller、usage-rollup、leaderboards-cleaner、leaderboards-settler、analytics-rollup、analytics-maintenance。
+组件集合由 `cmd/worker/provides.go` 的 `NewComponents` 固定为 12 个 orbit Unit：functions-worker、chunk-cleaner、stream-trimmer、outbox-worker、payment-closer、asset-expirer、subscription-biller、usage-rollup、leaderboards-cleaner、leaderboards-settler、analytics-rollup、analytics-maintenance。
 
 | 组件 | 职责 | 节奏 |
 |------|------|------|
@@ -146,7 +146,7 @@ security:
 
 ### 4.3 关停排水：TORCHWOOD_ENV
 
-server 在 `igniti.Run` 前即确定 `drainTimeout`（详见 `03-configuration.md` §4）：
+server 在 `orbit.Run` 前即确定 `drainTimeout`（详见 `03-configuration.md` §4）：
 
 | `TORCHWOOD_ENV` | drainTimeout | 说明 |
 |-----------------|--------------|------|
@@ -293,7 +293,7 @@ torchwood admin sync-roles-sig \
 
 ## 5. 健康检查与可观测
 
-`internal/infra/health/checks.go` 并行探测 **postgres / redis / minio**（ObjectStore.Ping → BucketExists），各自 2s 超时，panic 兜底 unavailable；依赖明细带 10s 结果快照缓存（失效时并发刷新 singleflight，readiness 语义由 `igniti.Health` 实时聚合，包含 Running/Draining 状态门控）。
+`internal/infra/health/checks.go` 并行探测 **postgres / redis / minio**（ObjectStore.Ping → BucketExists），各自 2s 超时，panic 兜底 unavailable；依赖明细带 10s 结果快照缓存（失效时并发刷新 singleflight，readiness 语义由 `orbit.Health` 实时聚合，包含 Running/Draining 状态门控）。
 
 | 端点 | 说明 |
 |------|------|
@@ -307,7 +307,7 @@ torchwood admin sync-roles-sig \
 
 **Metrics**：server 独立 HTTP（`server.metrics.addr`，默认 `127.0.0.1:9040`），`GET /metrics`。除 runtime 采集器外还有自定义业务指标：realtime Hub / Stream、documentdb 列授权 reconcile 与 schema 漂移对账、projectschema 迁移耗时、规模预警三指标（§5.1）。dispatcher 有独立 `/metrics`（池 / 实例 / 节点 / 容量指标）。
 
-**日志**：统一 slog（zap JSON 后端，经 `ignitizap`），`--log-level` / `logging.level` / `TORCHWOOD_LOGGING_LEVEL` 控制，运行期可用 debug 端口 `/loglevel` 动态调整（共享 `*slog.LevelVar`）；gateway 请求日志为 Debug（仅路径不含 query，避免 OAuth code 外泄；5xx 升 Error）；认证拒绝输出 Warn（无 token 明文）。
+**日志**：统一 slog（zap JSON 后端，经 `orbitzap`），`--log-level` / `logging.level` / `TORCHWOOD_LOGGING_LEVEL` 控制，运行期可用 debug 端口 `/loglevel` 动态调整（共享 `*slog.LevelVar`）；gateway 请求日志为 Debug（仅路径不含 query，避免 OAuth code 外泄；5xx 升 Error）；认证拒绝输出 Warn（无 token 明文）。
 
 **慢查询**：`SlowQueryHook`（bun QueryHook）：
 

@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/deeplooplabs/igniti"
-	ignitihealth "github.com/deeplooplabs/igniti/contrib/builtin/health"
-	ignitihttp "github.com/deeplooplabs/igniti/contrib/builtin/http"
+	"github.com/deeplooplabs/orbit"
+	orbithealth "github.com/deeplooplabs/orbit/contrib/builtin/health"
+	orbithttp "github.com/deeplooplabs/orbit/contrib/builtin/http"
 	"github.com/stretchr/testify/require"
 )
 
-// TestHealthz_Readiness 用真实监听验证 igniti.Health + contrib/builtin/health：
+// TestHealthz_Readiness 用真实监听验证 orbit.Health + contrib/builtin/health：
 // Running 且 checkers 全 ok → readiness 200；任一失败 → 503；进入摘流
 // （Draining）后 readiness → 503 而 liveness 恒 200。gateway 复用同一机制。
 func TestHealthz_Readiness(t *testing.T) {
@@ -50,30 +50,30 @@ func TestHealthz_Readiness(t *testing.T) {
 		require.NoError(t, err)
 		base := "http://" + lis.Addr().String()
 
-		h := igniti.NewHealth()
+		h := orbit.NewHealth()
 		var failed atomic.Bool
-		require.NoError(t, h.Add("db", func(ctx context.Context) error {
+		require.NoError(t, h.Register("db", func(ctx context.Context) error {
 			if failed.Load() {
 				return errors.New("db down")
 			}
 			return nil
 		}))
-		liveness := ignitihealth.LivenessHandler(h)
-		readiness, err := ignitihealth.ReadinessHandler(h)
+		liveness := orbithealth.LivenessHandler(h)
+		readiness, err := orbithealth.ReadinessHandler(h)
 		require.NoError(t, err)
 		mux := http.NewServeMux()
 		mux.Handle("/healthz/liveness", liveness)
 		mux.Handle("/healthz/readiness", readiness)
 
 		srv := &http.Server{Handler: mux, ReadHeaderTimeout: 2 * time.Second}
-		unit := ignitihttp.New(srv, lis)
+		unit := orbithttp.New(srv, lis)
 		ctx, cancel := context.WithCancel(context.Background())
 		done := make(chan error, 1)
 		go func() {
-			done <- igniti.Run(ctx, []igniti.Unit{unit},
-				igniti.WithHealth(h),
-				igniti.WithDrainTimeout(200*time.Millisecond),
-				igniti.WithShutdownTimeout(2*time.Second),
+			done <- orbit.Run(ctx, []orbit.Unit{unit},
+				orbit.WithHealth(h),
+				orbit.WithDrainTimeout(200*time.Millisecond),
+				orbit.WithShutdownTimeout(2*time.Second),
 			)
 		}()
 		defer func() {
@@ -86,7 +86,7 @@ func TestHealthz_Readiness(t *testing.T) {
 
 		// 等 Run 进入 Running 状态。
 		require.Eventually(t, func() bool {
-			return h.State() == igniti.StateRunning
+			return h.State() == orbit.StateRunning
 		}, 5*time.Second, 10*time.Millisecond)
 
 		require.Equal(t, http.StatusOK, getStatus(t, base+"/healthz/liveness"))
@@ -102,7 +102,7 @@ func TestHealthz_Readiness(t *testing.T) {
 		require.Equal(t, http.StatusOK, getStatus(t, base+"/healthz/readiness"))
 		cancel()
 		require.Eventually(t, func() bool {
-			return h.State() == igniti.StateDraining
+			return h.State() == orbit.StateDraining
 		}, 2*time.Second, 10*time.Millisecond)
 		require.Equal(t, http.StatusServiceUnavailable, getStatus(t, base+"/healthz/readiness"))
 		require.Equal(t, http.StatusOK, getStatus(t, base+"/healthz/liveness"))

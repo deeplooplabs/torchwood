@@ -5,7 +5,7 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/deeplooplabs/igniti"
+	"github.com/deeplooplabs/orbit"
 	"github.com/google/wire"
 	"github.com/spf13/viper"
 	"github.com/torchwoodcloud/torchwood/cmd/server/internal/runtime"
@@ -101,28 +101,28 @@ func NewBuildInfo() buildinfo.BuildInfo {
 	return buildinfo.Current()
 }
 
-// NewComponents 返回 igniti Unit 列表（同时作为启动顺序标识与关停归属标签）：
+// NewComponents 返回 orbit Unit 列表（同时作为启动顺序标识与关停归属标签）：
 // grpc → gateway → realtime-subscriber → metrics → debug。
-// igniti.Run 并发启动并在关停前预留排水窗口（readiness 摘流 + LB 摘除），
+// orbit.Run 并发启动并在关停前预留排水窗口（readiness 摘流 + LB 摘除），
 // 关停阶段并发有界 Down；各服务在窗口内仍保持在途处理能力。
-// cleanup（DB/Redis 等底层资源）由 runWithConfig 在 igniti.Run 返回后执行。
+// cleanup（DB/Redis 等底层资源）由 runWithConfig 在 orbit.Run 返回后执行。
 func NewComponents(
 	grpcServer *runtime.GRPCAPIService,
 	gatewayServer *runtime.GRPCGatewayServer,
 	realtimeSubscriber *bootkit.RunnerService,
 	metricsServer *runtime.MetricsServer,
 	debugServer *runtime.DebugServer,
-) []igniti.Unit {
-	return []igniti.Unit{
-		igniti.Named("grpc", grpcServer),
-		igniti.Named("gateway", gatewayServer),
-		igniti.Named("realtime-subscriber", realtimeSubscriber),
-		igniti.Named("metrics", metricsServer),
-		igniti.Named("debug", debugServer),
+) []orbit.Unit {
+	return []orbit.Unit{
+		orbit.Named("grpc", grpcServer),
+		orbit.Named("gateway", gatewayServer),
+		orbit.Named("realtime-subscriber", realtimeSubscriber),
+		orbit.Named("metrics", metricsServer),
+		orbit.Named("debug", debugServer),
 	}
 }
 
-// newRealtimeSubscriber 把 RealtimeFanout 端口包成 igniti Unit（壳样板收敛于
+// newRealtimeSubscriber 把 RealtimeFanout 端口包成 orbit Unit（壳样板收敛于
 // bootkit.RunnerService，与 cmd/worker 的 outbox-worker 同款）。
 func newRealtimeSubscriber(sub shared.RealtimeFanout, logger *slog.Logger) *bootkit.RunnerService {
 	return bootkit.NewRunnerService("realtime-subscriber", sub, logger)

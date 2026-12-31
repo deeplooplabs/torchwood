@@ -10,17 +10,17 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/deeplooplabs/igniti"
+	"github.com/deeplooplabs/orbit"
 	infrahealth "github.com/torchwoodcloud/torchwood/internal/infra/health"
 	"google.golang.org/grpc"
 	grpchealth "google.golang.org/grpc/health"
 	grpc_health_v1 "google.golang.org/grpc/health/grpc_health_v1"
 )
 
-// GRPCAPIService 是 grpcapi server.New 装配产物（gs）到 igniti.Unit 生命周期的
+// GRPCAPIService 是 grpcapi server.New 装配产物（gs）到 orbit.Unit 生命周期的
 // 适配器：grpc.Server 由 grpcapi server.New 装配（服务注册、拦截器链、启动期
 // 断言），listener 在构造期提前绑定（端口冲突同步暴露），Up/Down 委托 Run/Shutdown
-// 托管 Serve 与 GracefulStop。依赖健康同时注册进共享的 *igniti.Health（HTTP
+// 托管 Serve 与 GracefulStop。依赖健康同时注册进共享的 *orbit.Health（HTTP
 // /healthz/readiness 同源），gRPC grpc.health.v1 由轮询聚合（10s 周期、5s 限时，
 // 摘流期自动 NOT_SERVING）。
 type GRPCAPIService struct {
@@ -28,7 +28,7 @@ type GRPCAPIService struct {
 	ln        net.Listener
 	gs        *grpc.Server
 	health    *grpchealth.Server
-	appHealth *igniti.Health
+	appHealth *orbit.Health
 	logger    *slog.Logger
 	// timeout 是 GracefulStop 的上限（server.grpc.timeout，默认 30s）。
 	timeout time.Duration
@@ -43,14 +43,14 @@ type GRPCAPIService struct {
 	shutErr    error
 }
 
-var _ igniti.Unit = (*GRPCAPIService)(nil)
+var _ orbit.Unit = (*GRPCAPIService)(nil)
 
-func NewGRPCAPIService(name, addr string, gs *grpc.Server, h *igniti.Health, checkers *infrahealth.Checkers, timeout time.Duration, logger *slog.Logger) (*GRPCAPIService, error) {
+func NewGRPCAPIService(name, addr string, gs *grpc.Server, h *orbit.Health, checkers *infrahealth.Checkers, timeout time.Duration, logger *slog.Logger) (*GRPCAPIService, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
 	if h == nil {
-		h = igniti.NewHealth()
+		h = orbit.NewHealth()
 	}
 	if checkers != nil {
 		if err := checkers.RegisterHealth(h); err != nil {
@@ -80,7 +80,7 @@ func NewGRPCAPIService(name, addr string, gs *grpc.Server, h *igniti.Health, che
 
 func (s *GRPCAPIService) Name() string { return s.name }
 
-// Ready 兼容旧的监听就绪等待语义（igniti 形态下 listener 已在构造期就绪并监听）。
+// Ready 兼容旧的监听就绪等待语义（orbit 形态下 listener 已在构造期就绪并监听）。
 func (s *GRPCAPIService) Ready() <-chan struct{} {
 	ch := make(chan struct{})
 	close(ch)
@@ -101,7 +101,7 @@ func (s *GRPCAPIService) Run(ctx context.Context) error {
 		s.running.Store(false)
 	}()
 
-	if s.appHealth.State() == igniti.StateDraining {
+	if s.appHealth.State() == orbit.StateDraining {
 		s.setServing(false)
 	} else {
 		s.updateHealthStatus(pollCtx)
@@ -159,10 +159,10 @@ func (s *GRPCAPIService) Shutdown(ctx context.Context) error {
 	return s.shutErr
 }
 
-// Up adapts the service to igniti v0.4's Up/Down Unit contract.
+// Up adapts the service to orbit v0.5's Up/Down Unit contract.
 func (s *GRPCAPIService) Up(ctx context.Context) error { return s.Run(ctx) }
 
-// Down adapts the service to igniti v0.4's Up/Down Unit contract.
+// Down adapts the service to orbit v0.5's Up/Down Unit contract.
 func (s *GRPCAPIService) Down(ctx context.Context) error { return s.Shutdown(ctx) }
 
 func (s *GRPCAPIService) setServing(ok bool) {
@@ -191,7 +191,7 @@ func (s *GRPCAPIService) startHealthPoller(ctx context.Context) {
 }
 
 func (s *GRPCAPIService) updateHealthStatus(ctx context.Context) {
-	if s.appHealth.State() == igniti.StateDraining {
+	if s.appHealth.State() == orbit.StateDraining {
 		s.setServing(false)
 		return
 	}

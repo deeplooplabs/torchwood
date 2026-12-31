@@ -7,7 +7,7 @@
 package main
 
 import (
-	"github.com/deeplooplabs/igniti"
+	"github.com/deeplooplabs/orbit"
 	"github.com/spf13/viper"
 	"github.com/torchwoodcloud/torchwood/cmd/server/internal/runtime"
 	"github.com/torchwoodcloud/torchwood/internal/api/clientgrpc"
@@ -56,7 +56,7 @@ import (
 // Injectors from wire.go:
 
 func wireApp(v *viper.Viper, logger *slog.Logger, lv *slog.LevelVar) (*serverAssembly, func(), error) {
-	ignitiHealth := bootkit.NewHealth()
+	orbitHealth := bootkit.NewHealth()
 	appConfig, err := NewAppConfig(v, logger)
 	if err != nil {
 		return nil, nil, err
@@ -230,7 +230,7 @@ func wireApp(v *viper.Viper, logger *slog.Logger, lv *slog.LevelVar) (*serverAss
 	runtimeVarRepository := bunrepo.NewRuntimeVarRepository(database)
 	serverRuntimeVars := server.NewRuntimeVars(runtimeVarRepository, database)
 	servergrpcRuntimeVarsService := servergrpc.NewRuntimeVarsService(serverRuntimeVars)
-	grpcapiService, err := runtime.NewGRPCServer(logger, ignitiHealth, appConfig, validator, auditRepository, redisRateLimiter, checkers, accountService, databasesService, groupsService, paymentsService, assetsService, subscriptionsService, functionsService, leaderboardsService, analyticsService, runtimeVarsService, healthService, projectsService, storageService, usersService, authService, apiKeysService, oAuthProvidersService, servergrpcGroupsService, servergrpcDatabasesService, servergrpcFunctionsService, servergrpcWebhooksService, servergrpcPaymentsService, servergrpcAssetsService, servergrpcSubscriptionsService, billingService, redisCounter, consolegrpcAuthService, adminsService, outboxService, auditLogsService, servergrpcLeaderboardsService, consolegrpcLeaderboardsService, servergrpcAnalyticsService, runbookService, servergrpcRuntimeVarsService, set)
+	grpcapiService, err := runtime.NewGRPCServer(logger, orbitHealth, appConfig, validator, auditRepository, redisRateLimiter, checkers, accountService, databasesService, groupsService, paymentsService, assetsService, subscriptionsService, functionsService, leaderboardsService, analyticsService, runtimeVarsService, healthService, projectsService, storageService, usersService, authService, apiKeysService, oAuthProvidersService, servergrpcGroupsService, servergrpcDatabasesService, servergrpcFunctionsService, servergrpcWebhooksService, servergrpcPaymentsService, servergrpcAssetsService, servergrpcSubscriptionsService, billingService, redisCounter, consolegrpcAuthService, adminsService, outboxService, auditLogsService, servergrpcLeaderboardsService, consolegrpcLeaderboardsService, servergrpcAnalyticsService, runbookService, servergrpcRuntimeVarsService, set)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
@@ -263,7 +263,7 @@ func wireApp(v *viper.Viper, logger *slog.Logger, lv *slog.LevelVar) (*serverAss
 		cleanup()
 		return nil, nil, err
 	}
-	grpcGatewayServer, err := runtime.NewGRPCGatewayServer(logger, appConfig, ignitiHealth, fileHandler, oAuthHandler, paymentsHandler, functionTriggersHandler, handler, set)
+	grpcGatewayServer, err := runtime.NewGRPCGatewayServer(logger, appConfig, orbitHealth, fileHandler, oAuthHandler, paymentsHandler, functionTriggersHandler, handler, set)
 	if err != nil {
 		cleanup()
 		return nil, nil, err
@@ -287,7 +287,7 @@ func wireApp(v *viper.Viper, logger *slog.Logger, lv *slog.LevelVar) (*serverAss
 	preStartHooks := bootkit.NewPreStarts(repository, database, logger, grantsReconcileHook, scaleMetricsHook, schemaReconcileHook)
 	mainServerAssembly := &serverAssembly{
 		units:  v4,
-		health: ignitiHealth,
+		health: orbitHealth,
 		hooks:  preStartHooks,
 	}
 	return mainServerAssembly, func() {
@@ -298,7 +298,7 @@ func wireApp(v *viper.Viper, logger *slog.Logger, lv *slog.LevelVar) (*serverAss
 // wire.go:
 
 type serverAssembly struct {
-	units  []igniti.Unit
-	health *igniti.Health
+	units  []orbit.Unit
+	health *orbit.Health
 	hooks  bootkit.PreStartHooks
 }

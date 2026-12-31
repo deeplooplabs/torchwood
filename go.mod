@@ -7,10 +7,10 @@ require (
 	github.com/coder/websocket v1.8.15
 	github.com/deeplooplabs/grpcapi v0.6.0
 	github.com/deeplooplabs/grpcapi/genproto v0.5.0
-	github.com/deeplooplabs/igniti v0.4.0
-	github.com/deeplooplabs/igniti/contrib/builtin v0.4.0
-	github.com/deeplooplabs/igniti/contrib/log-zap v0.4.0
-	github.com/deeplooplabs/igniti/contrib/web v0.4.0
+	github.com/deeplooplabs/orbit v0.5.0
+	github.com/deeplooplabs/orbit/contrib/builtin v0.5.0
+	github.com/deeplooplabs/orbit/contrib/log/zap v0.5.0
+	github.com/deeplooplabs/orbit/contrib/web v0.5.0
 	github.com/disintegration/imaging v1.6.2
 	github.com/golang-jwt/jwt/v5 v5.3.1
 	github.com/golang-migrate/migrate/v4 v4.18.3

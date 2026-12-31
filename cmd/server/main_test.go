@@ -13,7 +13,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
-	"github.com/deeplooplabs/igniti/ignititest"
+	"github.com/deeplooplabs/orbit/orbittest"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/testutil"
@@ -29,7 +29,7 @@ const (
 )
 
 // TestServerAssemblyL2 用与生产 main 完全相同的 runWithConfig 在测试进程内
-// 拉起整机（ignititest.Run）：Wire 全量装配 + grpc/gateway/realtime/metrics/debug
+// 拉起整机（orbittest.Run）：Wire 全量装配 + grpc/gateway/realtime/metrics/debug
 // 五 Unit + PreStart 钩子，配置经 viper 注入指向隔离测试库与 miniredis。断言三件事：
 //
 //  1. gateway readiness（/healthz/readiness）就绪——聚合了 DB/Redis/MinIO 健康检查；
@@ -37,7 +37,7 @@ const (
 //     公开端点，读 admins 表）；
 //  3. debug 诊断面（/healthz + /version）。
 //
-// t.Cleanup（ignititest）取消 ctx，走生产同源关停序列（摘流 → drain →
+// t.Cleanup（orbittest）取消 ctx，走生产同源关停序列（摘流 → drain →
 // Shutdown → cleanup 关连接池），顺带验证整机优雅关停不挂死。
 //
 // 集成测试：需要 .env（mise exec / mise run test）提供 TORCHWOOD_TEST_* DSN。
@@ -72,7 +72,7 @@ func TestServerAssemblyL2(t *testing.T) {
 	v.Set("storage.s3.use_ssl", false)
 
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	ignititest.Run(t, func(ctx context.Context) error {
+	orbittest.Run(t, func(ctx context.Context) error {
 		return runWithConfig(ctx, v, logger, new(slog.LevelVar))
 	})
 

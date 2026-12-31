@@ -191,7 +191,7 @@ MinIO 凭据变量名（`ACCESS_KEY_ID` / `SECRET_ACCESS_KEY`）由字段名直�
 
 ## 4. TORCHWOOD_ENV 与关停排水
 
-`TORCHWOOD_ENV` 与 `TORCHWOOD_SERVER_DRAIN_TIMEOUT` 不在 config.proto 里——进程启动早期就需要确定排水窗口（早于 YAML 绑定与 `igniti.Run`），所以这两个变量在 `internal/pkg/config/runtime_env.go` 中直接从进程环境读取。
+`TORCHWOOD_ENV` 与 `TORCHWOOD_SERVER_DRAIN_TIMEOUT` 不在 config.proto 里——进程启动早期就需要确定排水窗口（早于 YAML 绑定与 `orbit.Run`），所以这两个变量在 `internal/pkg/config/runtime_env.go` 中直接从进程环境读取。
 
 环境归一化（`ParseRuntimeEnv`，大小写/空白容忍）：
 
@@ -200,7 +200,7 @@ MinIO 凭据变量名（`ACCESS_KEY_ID` / `SECRET_ACCESS_KEY`）由字段名直�
 | `development` / `dev` / `local` / `test` | development | 0（跳过排水） |
 | `production` / `prod` / `staging` / 空 / 未知 | production | 30s |
 
-排水窗口仅 **server** 进程设置（`cmd/server/main.go` 传 `WithDrainTimeout(CurrentDrainTimeout())`）：关停时 readiness 先摘流，窗口内等待在途请求收尾，之后才进入 ShutdownTimeout(30s) 与各 Unit 并发 Shutdown（`igniti.Run` 托管）。worker 无 LB 摘流语义，不设排水窗口（DrainTimeout=0），仅有界关停（ShutdownTimeout 30s）。
+排水窗口仅 **server** 进程设置（`cmd/server/main.go` 传 `WithDrainTimeout(CurrentDrainTimeout())`）：关停时 readiness 先摘流，窗口内等待在途请求收尾，之后才进入 ShutdownTimeout(30s) 与各 Unit 并发 Shutdown（`orbit.Run` 托管）。worker 无 LB 摘流语义，不设排水窗口（DrainTimeout=0），仅有界关停（ShutdownTimeout 30s）。
 
 `TORCHWOOD_SERVER_DRAIN_TIMEOUT` 配置合法非负 duration（`0s`、`5s`；裸 `0` 有特判）时覆盖默认值，非法或负值回退默认。生产部署应保证容器的 `terminationGracePeriodSeconds ≥ DrainTimeout + ShutdownTimeout(30s) + StopTimeout`。该环境同时影响运行期行为判定：`dev_log_otp` / `dev_log_sms` 的生产禁止即按归一化结果判断。
 
@@ -223,7 +223,7 @@ config.Load(NewFlagSet(...), args)         2. 解析 --config-dir（默认 ./con
 → bootkit.BuildLogger(v, levelVar, ...)    4. zap JSON slog（与 debug /loglevel 共享 LevelVar）
 → wireApp(v, logger, levelVar)             5. Wire 装配（NewAppConfig → UnmarshalConfig → 启动校验）
 → bootkit.RunPreStart(ctx, hooks)          6. 同步执行启动前钩子（失败即拒绝启动）
-→ igniti.Run(ctx, units, WithDrainTimeout(CurrentDrainTimeout), ...)  7. 仅 server 有排水窗口（§4）
+→ orbit.Run(ctx, units, WithDrainTimeout(CurrentDrainTimeout), ...)  7. 仅 server 有排水窗口（§4）
 ```
 
 启动校验按进程而不同（组合根 `NewAppConfig`）：

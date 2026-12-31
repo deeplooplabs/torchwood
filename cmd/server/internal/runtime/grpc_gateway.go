@@ -11,10 +11,10 @@ import (
 
 	"github.com/deeplooplabs/grpcapi/gateway"
 	"github.com/deeplooplabs/grpcapi/policy"
-	"github.com/deeplooplabs/igniti"
-	ignitihealth "github.com/deeplooplabs/igniti/contrib/builtin/health"
-	ignitihttp "github.com/deeplooplabs/igniti/contrib/builtin/http"
-	ignitiweb "github.com/deeplooplabs/igniti/contrib/web"
+	"github.com/deeplooplabs/orbit"
+	orbithealth "github.com/deeplooplabs/orbit/contrib/builtin/health"
+	orbithttp "github.com/deeplooplabs/orbit/contrib/builtin/http"
+	orbitweb "github.com/deeplooplabs/orbit/contrib/web"
 	"github.com/grpc-ecosystem/grpc-gateway/v2/runtime"
 	clientv1 "github.com/torchwoodcloud/torchwood/genproto/client/v1"
 	consolev1 "github.com/torchwoodcloud/torchwood/genproto/console/v1"
@@ -25,9 +25,9 @@ import (
 	"google.golang.org/grpc"
 )
 
-// GRPCGatewayServer 是基于 igniti builtin HTTP Unit 的 gRPC 网关服务。
+// GRPCGatewayServer 是基于 orbit builtin HTTP Unit 的 gRPC 网关服务。
 type GRPCGatewayServer struct {
-	*ignitihttp.Unit
+	*orbithttp.Unit
 }
 
 // authIncomingHeaderMatcher / authOutgoingHeaderMatcher：入/出站 header
@@ -61,7 +61,7 @@ func outgoingHeaderPolicy(extra string) func(string) (string, bool) {
 func NewGRPCGatewayServer(
 	logger *slog.Logger,
 	cfg *config.AppConfig,
-	h *igniti.Health,
+	h *orbit.Health,
 	fileHandler *serverhttp.FileHandler,
 	oauthHandler *serverhttp.OAuthHandler,
 	paymentsHandler *serverhttp.PaymentsHandler,
@@ -169,10 +169,10 @@ func NewGRPCGatewayServer(
 	// / 站点首页 landing 页（精确匹配，不影响其余路径的 404 语义）。
 	landingHandler := NewLandingHandler()
 
-	// 健康探针路径与 igniti 内建对齐并保留 torchwood 既有 /healthz/liveness、
-	// /healthz/readiness 契约（readiness 聚合 igniti.Health 检查项并感知摘流状态）。
-	liveness := ignitihealth.LivenessHandler(h)
-	readiness, err := ignitihealth.ReadinessHandler(h)
+	// 健康探针路径与 orbit 内建对齐并保留 torchwood 既有 /healthz/liveness、
+	// /healthz/readiness 契约（readiness 聚合 orbit.Health 检查项并感知摘流状态）。
+	liveness := orbithealth.LivenessHandler(h)
+	readiness, err := orbithealth.ReadinessHandler(h)
 	if err != nil {
 		return nil, err
 	}
@@ -203,14 +203,14 @@ func NewGRPCGatewayServer(
 
 	// 最外层 Recovery（panic → 500 JSON Problem + 堆栈日志），内层 Debug 级
 	// 访问日志（仅路径不含 query，避免 OAuth code 外泄；默认 info 级别下静默）。
-	chained := ignitiweb.Chain(routed,
+	chained := orbitweb.Chain(routed,
 		gatewayAccessLog(logger),
-		ignitiweb.Recover(logger),
+		orbitweb.Recover(logger),
 	)
 
 	// ReadTimeout / WriteTimeout 保持 0（保护 WS Hijack 与大文件上传下载），
 	// ReadHeaderTimeout 10s（防 Slowloris）。
-	srv, err := ignitiweb.NewServer(chained)
+	srv, err := orbitweb.NewServer(chained)
 	if err != nil {
 		return nil, err
 	}
@@ -218,12 +218,12 @@ func NewGRPCGatewayServer(
 	if err != nil {
 		return nil, err
 	}
-	return &GRPCGatewayServer{ignitihttp.New(srv, ln)}, nil
+	return &GRPCGatewayServer{orbithttp.New(srv, ln)}, nil
 }
 
 // gatewayAccessLog 输出 Debug 级请求访问日志（状态 >=500 时升 Error）；
 // 跳过健康探针与 WebSocket 长连接（探针防刷屏，WS 不经额外 writer 包装）。
-func gatewayAccessLog(logger *slog.Logger) ignitiweb.Middleware {
+func gatewayAccessLog(logger *slog.Logger) orbitweb.Middleware {
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if strings.HasPrefix(r.URL.Path, "/healthz/") || r.URL.Path == "/v1/realtime" {

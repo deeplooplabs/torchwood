@@ -20,7 +20,7 @@ Torchwood is an **AI/Agent-Native** Backend-as-a-Service built with Go, PostgreS
 
 ### Backend
 
-- Go 1.26.5 · [igniti](https://github.com/deeplooplabs/igniti) (lifecycle/framework) + [grpcapi](https://github.com/deeplooplabs/grpcapi) · gRPC + grpc-gateway · [Wire](https://github.com/google/wire) DI · [bun](https://github.com/uptrace/bun) ORM · PostgreSQL · Redis · MinIO/S3
+- Go 1.26.5 · [orbit](https://github.com/deeplooplabs/orbit) (lifecycle/framework) + [grpcapi](https://github.com/deeplooplabs/grpcapi) · gRPC + grpc-gateway · [Wire](https://github.com/google/wire) DI · [bun](https://github.com/uptrace/bun) ORM · PostgreSQL · Redis · MinIO/S3
 
 ### Frontend
 

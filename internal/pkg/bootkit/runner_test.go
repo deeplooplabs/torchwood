@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/deeplooplabs/igniti"
+	"github.com/deeplooplabs/orbit"
 	"github.com/stretchr/testify/require"
 )
 
@@ -34,7 +34,7 @@ func (f *fakeRunner) Run(ctx context.Context) error {
 	return ctx.Err()
 }
 
-// 契约：作为 igniti.Unit 运行——Run 阻塞到 Shutdown 取消上下文或有界等待退出。
+// 契约：作为 orbit.Unit 运行——Run 阻塞到 Shutdown 取消上下文或有界等待退出。
 func TestRunnerServiceLifecycle(t *testing.T) {
 	r := &fakeRunner{entered: make(chan struct{}), exited: make(chan struct{})}
 	svc := NewRunnerService("test-runner", r, slog.New(slog.NewTextHandler(io.Discard, nil)))
@@ -65,13 +65,13 @@ func TestRunnerServiceShutdownWithoutRun(t *testing.T) {
 	require.NoError(t, svc.Shutdown(context.Background()))
 }
 
-func TestRunnerServicePropagatesFailureToIgniti(t *testing.T) {
+func TestRunnerServicePropagatesFailureToOrbit(t *testing.T) {
 	boom := errors.New("consumer broken")
 	r := &fakeRunner{entered: make(chan struct{})}
 	// 用立即失败的 runner（不等 ctx.Done）。
 	svc := NewRunnerService("fail-runner", runnerFunc(func(ctx context.Context) error { return boom }), slog.New(slog.NewTextHandler(io.Discard, nil)))
-	err := igniti.Run(context.Background(), []igniti.Unit{svc},
-		igniti.WithDrainTimeout(0), igniti.WithShutdownTimeout(time.Second), igniti.WithCloseTimeout(time.Second))
+	err := orbit.Run(context.Background(), []orbit.Unit{svc},
+		orbit.WithDrainTimeout(0), orbit.WithShutdownTimeout(time.Second), orbit.WithCloseTimeout(time.Second))
 	require.ErrorIs(t, err, boom)
 	_ = r
 }

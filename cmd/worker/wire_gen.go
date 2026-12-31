@@ -7,7 +7,7 @@
 package main
 
 import (
-	"github.com/deeplooplabs/igniti"
+	"github.com/deeplooplabs/orbit"
 	"github.com/spf13/viper"
 	"github.com/torchwoodcloud/torchwood/internal/app/analytics"
 	"github.com/torchwoodcloud/torchwood/internal/app/assets"
@@ -136,6 +136,6 @@ func wireApp(v *viper.Viper, logger *slog.Logger) (*workerAssembly, func(), erro
 // wire.go:
 
 type workerAssembly struct {
-	units []igniti.Unit
+	units []orbit.Unit
 	hooks bootkit.PreStartHooks
 }

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"log/slog"
 
-	"github.com/deeplooplabs/igniti"
+	"github.com/deeplooplabs/orbit"
 	"github.com/google/wire"
 	"github.com/spf13/viper"
 	appanalytics "github.com/torchwoodcloud/torchwood/internal/app/analytics"
@@ -179,27 +179,27 @@ func NewAppConfig(v *viper.Viper, logger *slog.Logger) (*config.AppConfig, error
 	return &c, nil
 }
 
-// newOutboxWorkerService 把 outbox 领取端口包成 igniti Unit（壳样板收敛于
+// newOutboxWorkerService 把 outbox 领取端口包成 orbit Unit（壳样板收敛于
 // bootkit.RunnerService，与 cmd/server 的 realtime-subscriber 同款）。
 func newOutboxWorkerService(w *infraevents.OutboxWorker, logger *slog.Logger) *bootkit.RunnerService {
 	return bootkit.NewRunnerService("outbox-worker", w, logger)
 }
 
-func NewComponents(worker *workerpkg.Worker, cleaner *workerpkg.ChunkCleaner, trimmer *workerpkg.StreamTrimmer, outbox *bootkit.RunnerService, paymentCloser *workerpkg.PaymentCloser, assetExpirer *workerpkg.AssetExpirer, subscriptionBiller *workerpkg.SubscriptionBiller, usageRollup *workerpkg.UsageRollupWorker, leaderboardsCleaner *workerpkg.LeaderboardsCleaner, leaderboardsSettler *workerpkg.LeaderboardsSettler, analyticsRollup *workerpkg.AnalyticsRollupWorker, analyticsMaintenance *workerpkg.AnalyticsMaintenanceWorker) []igniti.Unit {
-	// Adapt worker Run/Shutdown pairs to igniti v0.4's Up/Down Unit contract.
-	return []igniti.Unit{
-		igniti.Named("functions-worker", igniti.NewUnit(worker.Run, worker.Shutdown)),
-		igniti.Named("chunk-cleaner", igniti.NewUnit(cleaner.Run, cleaner.Shutdown)),
-		igniti.Named("stream-trimmer", igniti.NewUnit(trimmer.Run, trimmer.Shutdown)),
-		igniti.Named("outbox-worker", outbox),
-		igniti.Named("payment-closer", igniti.NewUnit(paymentCloser.Run, paymentCloser.Shutdown)),
-		igniti.Named("asset-expirer", igniti.NewUnit(assetExpirer.Run, assetExpirer.Shutdown)),
-		igniti.Named("subscription-biller", igniti.NewUnit(subscriptionBiller.Run, subscriptionBiller.Shutdown)),
-		igniti.Named("usage-rollup", igniti.NewUnit(usageRollup.Run, usageRollup.Shutdown)),
-		igniti.Named("leaderboards-cleaner", igniti.NewUnit(leaderboardsCleaner.Run, leaderboardsCleaner.Shutdown)),
-		igniti.Named("leaderboards-settler", igniti.NewUnit(leaderboardsSettler.Run, leaderboardsSettler.Shutdown)),
-		igniti.Named("analytics-rollup", igniti.NewUnit(analyticsRollup.Run, analyticsRollup.Shutdown)),
-		igniti.Named("analytics-maintenance", igniti.NewUnit(analyticsMaintenance.Run, analyticsMaintenance.Shutdown)),
+func NewComponents(worker *workerpkg.Worker, cleaner *workerpkg.ChunkCleaner, trimmer *workerpkg.StreamTrimmer, outbox *bootkit.RunnerService, paymentCloser *workerpkg.PaymentCloser, assetExpirer *workerpkg.AssetExpirer, subscriptionBiller *workerpkg.SubscriptionBiller, usageRollup *workerpkg.UsageRollupWorker, leaderboardsCleaner *workerpkg.LeaderboardsCleaner, leaderboardsSettler *workerpkg.LeaderboardsSettler, analyticsRollup *workerpkg.AnalyticsRollupWorker, analyticsMaintenance *workerpkg.AnalyticsMaintenanceWorker) []orbit.Unit {
+	// Adapt worker Run/Shutdown pairs to orbit v0.5's Up/Down Unit contract.
+	return []orbit.Unit{
+		orbit.Named("functions-worker", orbit.NewUnit(worker.Run, worker.Shutdown)),
+		orbit.Named("chunk-cleaner", orbit.NewUnit(cleaner.Run, cleaner.Shutdown)),
+		orbit.Named("stream-trimmer", orbit.NewUnit(trimmer.Run, trimmer.Shutdown)),
+		orbit.Named("outbox-worker", outbox),
+		orbit.Named("payment-closer", orbit.NewUnit(paymentCloser.Run, paymentCloser.Shutdown)),
+		orbit.Named("asset-expirer", orbit.NewUnit(assetExpirer.Run, assetExpirer.Shutdown)),
+		orbit.Named("subscription-biller", orbit.NewUnit(subscriptionBiller.Run, subscriptionBiller.Shutdown)),
+		orbit.Named("usage-rollup", orbit.NewUnit(usageRollup.Run, usageRollup.Shutdown)),
+		orbit.Named("leaderboards-cleaner", orbit.NewUnit(leaderboardsCleaner.Run, leaderboardsCleaner.Shutdown)),
+		orbit.Named("leaderboards-settler", orbit.NewUnit(leaderboardsSettler.Run, leaderboardsSettler.Shutdown)),
+		orbit.Named("analytics-rollup", orbit.NewUnit(analyticsRollup.Run, analyticsRollup.Shutdown)),
+		orbit.Named("analytics-maintenance", orbit.NewUnit(analyticsMaintenance.Run, analyticsMaintenance.Shutdown)),
 	}
 }
 

@@ -1299,7 +1299,7 @@ mise run db:migrate       # 使用 MIGRATE_DSN 在空库执行终态 000001 基�
 
 ---
 
-## 14. 代码生成、OpenAPI 与自有框架下沉（grpcapi / igniti）
+## 14. 代码生成、OpenAPI 与自有框架下沉（grpcapi / orbit）
 
 ### 14.1 `grpcapi` 最终需要的改动（精简且边界干净）
 
@@ -1316,9 +1316,9 @@ mise run db:migrate       # 使用 MIGRATE_DSN 在空库执行终态 000001 基�
 
 **明确不下沉到 `grpcapi` 的内容**：`X-Torchwood-Project` 头处理、Console cookie 名与路径、`MethodRule` 的具体三平面求值逻辑、RLS/ACL 概念——这些属于 Torchwood 业务领域，全部留在 Torchwood 仓内（`internal/api/interceptor` 与 `internal/domain/authz`），保持框架通用性。
 
-### 14.2 `igniti` 最终需要的改动
+### 14.2 `orbit` 最终需要的改动
 
-**`igniti` core 零改动。** 仅核对 Torchwood 用到的生命周期/服务器相关 `contrib` 模块满足以下语义（已有则用现成能力，缺失的只在对应 contrib 内补齐并补单测）：
+**`orbit` core 零改动。** 仅核对 Torchwood 用到的生命周期/服务器相关 `contrib` 模块满足以下语义（已有则用现成能力，缺失的只在对应 contrib 内补齐并补单测）：
 1. `PreStart`（就绪检查）在组件标记 ready 前完成，且 `PreStart` 失败时进程启动失败退出、不对外宣称健康；Torchwood 的 `PreStart` 只做轻量只读连通性检查（PG `SELECT 1`、Redis `PING`、schema_migrations 版本为 1 且非 dirty），**不在 `PreStart` 里做任何写密钥/改角色操作**；
 2. 关停时 `Stop` 按启动依赖**逆序**执行并透传带超时的 `context`；Torchwood 注册的关停顺序显式声明为：先停止接收新 HTTP/gRPC/WS 流量（优雅关闭 listener 并拒绝新 WS 握手）→ 再停止 `worker` 内新的后台任务派发/消费拉取 → 等待在途请求与短事务完成（受 `TORCHWOOD_SERVER_DRAIN_TIMEOUT` 约束，production 默认 30s，development 为 0）→ 最后关闭 `ExternalDB`/`SchemaDB`/`InternalDB` 连接池；
 3. 周期任务多副本安全完全由 PG 锁实现（`pg_advisory_xact_lock` 或 `FOR UPDATE SKIP LOCKED`），不依赖“只有一个副本在跑”的假设，也不把业务周期任务盲目压缩到秒级造成活锁：事件物化扫描周期 `200ms`（并配合 PG `LISTEN/NOTIFY` `tw_outbox` 触发器唤醒降低空转延迟），Webhook 重试、账本/过期清理等周期任务保留原有的分钟级合理周期。

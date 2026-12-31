@@ -20,7 +20,7 @@ Torchwood 是一个 **AI/Agent-Native** 的后端即服务（BaaS）平台，使
 
 ### 后端
 
-- Go 1.26.5 · [igniti](https://github.com/deeplooplabs/igniti) 生命周期框架 + [grpcapi](https://github.com/deeplooplabs/grpcapi) · gRPC + grpc-gateway · [Wire](https://github.com/google/wire) 依赖注入 · [bun](https://github.com/uptrace/bun) ORM · PostgreSQL · Redis · MinIO/S3
+- Go 1.26.5 · [orbit](https://github.com/deeplooplabs/orbit) 生命周期框架 + [grpcapi](https://github.com/deeplooplabs/grpcapi) · gRPC + grpc-gateway · [Wire](https://github.com/google/wire) 依赖注入 · [bun](https://github.com/uptrace/bun) ORM · PostgreSQL · Redis · MinIO/S3
 
 ### 前端
 

@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/deeplooplabs/igniti"
+	"github.com/deeplooplabs/orbit"
 	"github.com/stretchr/testify/require"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/testutil"
 )
@@ -185,7 +185,7 @@ func waitForCalls(t *testing.T, calls *atomic.Int64, want int64) {
 }
 
 func TestCheckers_RegisterHealth(t *testing.T) {
-	h := igniti.NewHealth()
+	h := orbit.NewHealth()
 	c := NewCheckersFromDeps(
 		&DependencyChecker{Name: "postgres", Check: func(ctx context.Context) error { return nil }},
 		&DependencyChecker{Name: "redis", Check: func(ctx context.Context) error { return errors.New("down") }},
@@ -195,7 +195,7 @@ func TestCheckers_RegisterHealth(t *testing.T) {
 	// 重复注册同名项报错
 	require.Error(t, c.RegisterHealth(h))
 
-	h2 := igniti.NewHealth()
+	h2 := orbit.NewHealth()
 	c2 := NewCheckersFromDeps(&DependencyChecker{Name: "postgres", Check: func(ctx context.Context) error { return nil }})
 	require.NoError(t, c2.RegisterHealth(h2))
 	require.NoError(t, h2.Check(context.Background()))

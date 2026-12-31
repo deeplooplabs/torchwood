@@ -6,15 +6,15 @@ package main
 import (
 	"log/slog"
 
-	"github.com/deeplooplabs/igniti"
+	"github.com/deeplooplabs/orbit"
 	"github.com/google/wire"
 	"github.com/spf13/viper"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/bootkit"
 )
 
 type serverAssembly struct {
-	units  []igniti.Unit
-	health *igniti.Health
+	units  []orbit.Unit
+	health *orbit.Health
 	hooks  bootkit.PreStartHooks
 }
 

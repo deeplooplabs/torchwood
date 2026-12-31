@@ -10,7 +10,7 @@ import (
 	grpcapiinterceptor "github.com/deeplooplabs/grpcapi/interceptor"
 	"github.com/deeplooplabs/grpcapi/policy"
 	grpcapiserver "github.com/deeplooplabs/grpcapi/server"
-	"github.com/deeplooplabs/igniti"
+	"github.com/deeplooplabs/orbit"
 	clientv1 "github.com/torchwoodcloud/torchwood/genproto/client/v1"
 	consolev1 "github.com/torchwoodcloud/torchwood/genproto/console/v1"
 	serverv1 "github.com/torchwoodcloud/torchwood/genproto/server/v1"
@@ -30,7 +30,7 @@ import (
 
 func NewGRPCServer(
 	logger *slog.Logger,
-	h *igniti.Health,
+	h *orbit.Health,
 	cfg *config.AppConfig,
 	validator *auth.Validator,
 	auditRepo audit.Repository,
@@ -146,13 +146,13 @@ func NewGRPCServer(
 
 	// gRPC 面装配：server.New 统一装配服务注册、拦截器链与启动断言
 	//（注册↔策略双向覆盖、extra 冲突、链序），传输层生命周期由
-	// GRPCAPIService 以 igniti.Unit 形态自管（listener/排水/健康轮询）。
+	// GRPCAPIService 以 orbit.Unit 形态自管（listener/排水/健康轮询）。
 	// gateway（HTTP 面）维持既有装配：网络拨号到本服务监听地址。
 	apiServer, err := grpcapiserver.New(context.Background(), grpcapiserver.Config{
 		Policy:      policySet,
 		Services:    apiRegistrations(account, clientDatabases, clientGroups, clientPayments, clientAssets, clientSubscriptions, clientFunctions, clientLeaderboards, clientAnalytics, clientRuntimeVars, health, projects, storage, users, serverAuth, apiKeys, oauthProviders, groups, databases, functions, webhooks, serverPayments, serverAssets, serverSubscriptions, billingService, consoleAuth, adminsService, auditLogsService, serverLeaderboards, consoleLeaderboards, serverAnalytics, serverRunbook, serverRuntimeVars, outboxService),
 		DisableHTTP: true,
-		// 健康面由 GRPCAPIService 自注册（轮询聚合到共享 igniti.Health）。
+		// 健康面由 GRPCAPIService 自注册（轮询聚合到共享 orbit.Health）。
 		DisableHealth: true,
 		Chain:         chain,
 		// torchwood authn 是自定义 Stage（凭证语义归 torchwood），不经

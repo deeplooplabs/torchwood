@@ -8,21 +8,21 @@ import (
 	"net/http"
 	"runtime"
 
-	ignitidebug "github.com/deeplooplabs/igniti/contrib/builtin/debug"
-	ignitihttp "github.com/deeplooplabs/igniti/contrib/builtin/http"
-	ignitiweb "github.com/deeplooplabs/igniti/contrib/web"
+	orbitdebug "github.com/deeplooplabs/orbit/contrib/builtin/debug"
+	orbithttp "github.com/deeplooplabs/orbit/contrib/builtin/http"
+	orbitweb "github.com/deeplooplabs/orbit/contrib/web"
 	"github.com/torchwoodcloud/torchwood/internal/pkg/config"
 	"github.com/torchwoodcloud/torchwood/pkg/buildinfo"
 )
 
 const defaultDebugAddr = "127.0.0.1:6060"
 
-// DebugServer 是运维诊断 HTTP Unit（实现 igniti.Unit）。
+// DebugServer 是运维诊断 HTTP Unit（实现 orbit.Unit）。
 type DebugServer struct {
-	*ignitihttp.Unit
+	*orbithttp.Unit
 }
 
-// NewDebugServer 装配运维诊断服务：pprof 端点与 /loglevel 复用 igniti builtin
+// NewDebugServer 装配运维诊断服务：pprof 端点与 /loglevel 复用 orbit builtin
 // debug Handler（共享 logger 的 *slog.LevelVar，/loglevel 实时生效），并保留
 // torchwood 既有的 /healthz 探活与 /version 完整字段（version/commit/date/go/os/arch）。
 //
@@ -33,7 +33,7 @@ func NewDebugServer(cfg *config.AppConfig, lv *slog.LevelVar, info buildinfo.Bui
 	if addr == "" {
 		addr = defaultDebugAddr
 	}
-	dbg := ignitidebug.New(ignitidebug.WithLevelVar(lv))
+	dbg := orbitdebug.New(orbitdebug.WithLevelVar(lv))
 	mux := http.NewServeMux()
 	mux.Handle("/loglevel", dbg)
 	mux.Handle("/debug/pprof/", dbg)
@@ -62,7 +62,7 @@ func NewDebugServer(cfg *config.AppConfig, lv *slog.LevelVar, info buildinfo.Bui
 		})
 	})
 
-	srv, err := ignitiweb.NewServer(mux)
+	srv, err := orbitweb.NewServer(mux)
 	if err != nil {
 		return nil, err
 	}
@@ -70,5 +70,5 @@ func NewDebugServer(cfg *config.AppConfig, lv *slog.LevelVar, info buildinfo.Bui
 	if err != nil {
 		return nil, err
 	}
-	return &DebugServer{ignitihttp.New(srv, ln)}, nil
+	return &DebugServer{orbithttp.New(srv, ln)}, nil
 }

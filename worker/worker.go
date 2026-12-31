@@ -207,7 +207,7 @@ func (w *Worker) Run(ctx context.Context) error {
 	}
 	w.logger.Info("worker started", "workers", w.workers)
 
-	// Run 阻塞运行到上下文取消；cmd/worker 用 igniti.NewUnit 适配 Run/Shutdown。
+	// Run 阻塞运行到上下文取消；cmd/worker 用 orbit.NewUnit 适配 Run/Shutdown。
 	<-ctx.Done()
 	return nil
 }

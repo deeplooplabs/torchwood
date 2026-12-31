@@ -1,4 +1,4 @@
-// Package bootkit 收纳 cmd/server 与 cmd/worker 两个组装根共享的 igniti
+// Package bootkit 收纳 cmd/server 与 cmd/worker 两个组装根共享的 orbit
 // 装配样板：日志构造、启动前（PreStart）钩子集、后台 Runner Unit 壳。两处
 // 逐字复制的实现统一收敛于此，防止后续再次分叉。
 package bootkit
@@ -7,17 +7,17 @@ import (
 	"context"
 	"log/slog"
 
-	"github.com/deeplooplabs/igniti"
+	"github.com/deeplooplabs/orbit"
 	"github.com/torchwoodcloud/torchwood/internal/domain/projects"
 	"github.com/torchwoodcloud/torchwood/internal/infra/clients"
 	"github.com/torchwoodcloud/torchwood/internal/infra/projectschema"
 )
 
-// NewHealth 构造进程级共享的 igniti.Health 注册表（传给 igniti.WithHealth，
+// NewHealth 构造进程级共享的 orbit.Health 注册表（传给 orbit.WithHealth，
 // 同时供 HTTP readiness 与 gRPC 健康检查读取；运行期依赖检查经组合根注册）。
-func NewHealth() *igniti.Health { return igniti.NewHealth() }
+func NewHealth() *orbit.Health { return orbit.NewHealth() }
 
-// HookFunc 是启动前钩子签名（在 igniti.Run 监听服务启动之前同步执行）。
+// HookFunc 是启动前钩子签名（在 orbit.Run 监听服务启动之前同步执行）。
 type HookFunc func(context.Context) error
 
 // PreStartHooks 是启动前钩子序列（按序执行，首个错误即中止启动）。

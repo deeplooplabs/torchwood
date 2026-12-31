@@ -1,6 +1,6 @@
 // Package health 提供依赖健康检查器：单依赖探测（DependencyChecker）与
-// 并行探测集合（Details），供 gRPC 健康端点、业务 HealthService 与 igniti
-// readiness（igniti.Health）使用。
+// 并行探测集合（Details），供 gRPC 健康端点、业务 HealthService 与 orbit
+// readiness（orbit.Health）使用。
 package health
 
 import (
@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/deeplooplabs/igniti"
+	"github.com/deeplooplabs/orbit"
 	"github.com/redis/go-redis/v9"
 	serverv1 "github.com/torchwoodcloud/torchwood/genproto/server/v1"
 	"github.com/torchwoodcloud/torchwood/internal/domain/storage"
@@ -109,15 +109,15 @@ func (c *Checkers) Deps() []*DependencyChecker {
 	return out
 }
 
-// RegisterHealth 把全部依赖注册进 igniti.Health：进程处于 Running 且全部依赖
+// RegisterHealth 把全部依赖注册进 orbit.Health：进程处于 Running 且全部依赖
 // 探测通过时 readiness 才返回 200；进入摘流（Draining）或任一依赖失败自动 503。
-func (c *Checkers) RegisterHealth(h *igniti.Health) error {
+func (c *Checkers) RegisterHealth(h *orbit.Health) error {
 	if h == nil {
-		return fmt.Errorf("igniti.Health is nil")
+		return fmt.Errorf("orbit.Health is nil")
 	}
 	for _, dep := range c.deps {
 		dep := dep
-		if err := h.Add(dep.Name, dep.run); err != nil {
+		if err := h.Register(dep.Name, dep.run); err != nil {
 			return err
 		}
 	}
