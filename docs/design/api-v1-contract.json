@@ -1,0 +1,5069 @@
+{
+  "description": "Torchwood API v1 目标契约机器可读附件（数据文件，非设计文档；权威设计见 api-v1-design.md）",
+  "proto_packages": {
+    "client": "torchwood.client.v1",
+    "console": "torchwood.console.v1",
+    "server": "torchwood.server.v1"
+  },
+  "http_prefixes": {
+    "client": "/v1",
+    "console": "/v1/console",
+    "server": "/v1/server"
+  },
+  "totals": {
+    "rpcs": 265,
+    "plane_services": 34,
+    "by_plane": {
+      "client": 69,
+      "server": 172,
+      "console": 24
+    }
+  },
+  "services": [
+    {
+      "plane": "client",
+      "name": "AccountService",
+      "proto_package": "torchwood.client.v1",
+      "proto_file": "account.proto",
+      "rpc_count": 36,
+      "rpcs": [
+        {
+          "name": "ConfirmEmailChange",
+          "request_type": "torchwood.client.v1.ConfirmEmailChangeRequest",
+          "response_type": "torchwood.client.v1.Account",
+          "http_method": "PUT",
+          "http_path": "/v1/account/email-change",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.ConfirmEmailChange"
+        },
+        {
+          "name": "CreateAnonymousSession",
+          "request_type": "torchwood.client.v1.CreateAnonymousSessionRequest",
+          "response_type": "torchwood.client.v1.SignInResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/sessions/anonymous",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.CreateAnonymousSession"
+        },
+        {
+          "name": "CreateEmailOTP",
+          "request_type": "torchwood.client.v1.CreateEmailOTPRequest",
+          "response_type": "torchwood.client.v1.ChallengeResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/sessions/email-otp",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.CreateEmailOTP"
+        },
+        {
+          "name": "CreateEmailOTPSession",
+          "request_type": "torchwood.client.v1.CreateEmailOTPSessionRequest",
+          "response_type": "torchwood.client.v1.SignInResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/sessions/email-otp/verify",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.CreateEmailOTPSession"
+        },
+        {
+          "name": "CreateJWT",
+          "request_type": "torchwood.client.v1.CreateJWTRequest",
+          "response_type": "torchwood.client.v1.CreateJWTResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/jwt",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.CreateJWT"
+        },
+        {
+          "name": "CreateMFASession",
+          "request_type": "torchwood.client.v1.CreateMFASessionRequest",
+          "response_type": "torchwood.client.v1.SignInResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/mfa/challenge",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.CreateMFASession"
+        },
+        {
+          "name": "CreateMagicURLSession",
+          "request_type": "torchwood.client.v1.CreateMagicURLSessionRequest",
+          "response_type": "torchwood.client.v1.ChallengeResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/sessions/magic-url",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.CreateMagicURLSession"
+        },
+        {
+          "name": "CreateOAuth2LinkSession",
+          "request_type": "torchwood.client.v1.CreateOAuth2LinkSessionRequest",
+          "response_type": "torchwood.client.v1.CreateOAuth2SessionResponse",
+          "http_method": "GET",
+          "http_path": "/v1/account/sessions/oauth2/{provider}/link",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.CreateOAuth2LinkSession"
+        },
+        {
+          "name": "CreateOAuth2LinkTokenSession",
+          "request_type": "torchwood.client.v1.CreateOAuth2LinkTokenSessionRequest",
+          "response_type": "torchwood.client.v1.Account",
+          "http_method": "POST",
+          "http_path": "/v1/account/sessions/oauth2/{provider}/link/token",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.CreateOAuth2LinkTokenSession"
+        },
+        {
+          "name": "CreateOAuth2Session",
+          "request_type": "torchwood.client.v1.CreateOAuth2SessionRequest",
+          "response_type": "torchwood.client.v1.CreateOAuth2SessionResponse",
+          "http_method": "GET",
+          "http_path": "/v1/account/sessions/oauth2/{provider}",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.CreateOAuth2Session"
+        },
+        {
+          "name": "CreateOAuth2TokenSession",
+          "request_type": "torchwood.client.v1.CreateOAuth2TokenSessionRequest",
+          "response_type": "torchwood.client.v1.SignInResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/sessions/oauth2/{provider}/token",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.CreateOAuth2TokenSession"
+        },
+        {
+          "name": "CreatePhoneOTP",
+          "request_type": "torchwood.client.v1.CreatePhoneOTPRequest",
+          "response_type": "torchwood.client.v1.ChallengeResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/sessions/phone-otp",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.CreatePhoneOTP"
+        },
+        {
+          "name": "CreatePhoneOTPSession",
+          "request_type": "torchwood.client.v1.CreatePhoneOTPSessionRequest",
+          "response_type": "torchwood.client.v1.SignInResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/sessions/phone-otp/verify",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.CreatePhoneOTPSession"
+        },
+        {
+          "name": "CreateRecovery",
+          "request_type": "torchwood.client.v1.CreateRecoveryRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "POST",
+          "http_path": "/v1/account/recovery",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.CreateRecovery"
+        },
+        {
+          "name": "CreateTOTPFactor",
+          "request_type": "torchwood.client.v1.CreateTOTPFactorRequest",
+          "response_type": "torchwood.client.v1.TOTPFactor",
+          "http_method": "POST",
+          "http_path": "/v1/account/mfa/totp",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.CreateTOTPFactor"
+        },
+        {
+          "name": "CreateVerification",
+          "request_type": "torchwood.client.v1.CreateVerificationRequest",
+          "response_type": "torchwood.client.v1.CreateVerificationResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/verification",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.CreateVerification"
+        },
+        {
+          "name": "CreateWeChatMiniProgramSession",
+          "request_type": "torchwood.client.v1.CreateWeChatMiniProgramSessionRequest",
+          "response_type": "torchwood.client.v1.SignInResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/sessions/wechat/miniprogram",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.CreateWeChatMiniProgramSession"
+        },
+        {
+          "name": "DeleteAccount",
+          "request_type": "torchwood.client.v1.DeleteAccountRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/account",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.DeleteAccount"
+        },
+        {
+          "name": "DeleteFactor",
+          "request_type": "torchwood.client.v1.DeleteFactorRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/account/mfa/{factor_id}",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.DeleteFactor"
+        },
+        {
+          "name": "DeleteSession",
+          "request_type": "torchwood.client.v1.DeleteSessionRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/account/sessions/{session_id}",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.DeleteSession"
+        },
+        {
+          "name": "DeleteSessions",
+          "request_type": "torchwood.client.v1.DeleteSessionsRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/account/sessions",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.DeleteSessions"
+        },
+        {
+          "name": "GetPrefs",
+          "request_type": "torchwood.client.v1.GetPrefsRequest",
+          "response_type": "torchwood.client.v1.GetPrefsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/account/prefs",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.GetPrefs"
+        },
+        {
+          "name": "ListFactors",
+          "request_type": "torchwood.client.v1.ListFactorsRequest",
+          "response_type": "torchwood.client.v1.ListFactorsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/account/mfa",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.ListFactors"
+        },
+        {
+          "name": "ListLogs",
+          "request_type": "torchwood.client.v1.ListLogsRequest",
+          "response_type": "torchwood.client.v1.ListLogsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/account/logs",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.ListLogs"
+        },
+        {
+          "name": "ListSessions",
+          "request_type": "torchwood.client.v1.ListSessionsRequest",
+          "response_type": "torchwood.client.v1.ListSessionsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/account/sessions",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.ListSessions"
+        },
+        {
+          "name": "Me",
+          "request_type": "torchwood.client.v1.MeRequest",
+          "response_type": "torchwood.client.v1.Account",
+          "http_method": "GET",
+          "http_path": "/v1/account/me",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.Me"
+        },
+        {
+          "name": "RefreshToken",
+          "request_type": "torchwood.client.v1.RefreshTokenRequest",
+          "response_type": "torchwood.client.v1.RefreshTokenResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/refresh",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.RefreshToken"
+        },
+        {
+          "name": "SignIn",
+          "request_type": "torchwood.client.v1.SignInRequest",
+          "response_type": "torchwood.client.v1.SignInResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/sign-in",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.SignIn"
+        },
+        {
+          "name": "SignOut",
+          "request_type": "torchwood.client.v1.SignOutRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "POST",
+          "http_path": "/v1/account/sign-out",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.SignOut"
+        },
+        {
+          "name": "SignUp",
+          "request_type": "torchwood.client.v1.SignUpRequest",
+          "response_type": "torchwood.client.v1.SignUpResponse",
+          "http_method": "POST",
+          "http_path": "/v1/account/sign-up",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.SignUp"
+        },
+        {
+          "name": "UpdateAccount",
+          "request_type": "torchwood.client.v1.UpdateAccountRequest",
+          "response_type": "torchwood.client.v1.Account",
+          "http_method": "PATCH",
+          "http_path": "/v1/account",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.UpdateAccount"
+        },
+        {
+          "name": "UpdateMagicURLSession",
+          "request_type": "torchwood.client.v1.UpdateMagicURLSessionRequest",
+          "response_type": "torchwood.client.v1.SignInResponse",
+          "http_method": "PUT",
+          "http_path": "/v1/account/sessions/magic-url",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.UpdateMagicURLSession"
+        },
+        {
+          "name": "UpdatePrefs",
+          "request_type": "torchwood.client.v1.UpdatePrefsRequest",
+          "response_type": "torchwood.client.v1.GetPrefsResponse",
+          "http_method": "PUT",
+          "http_path": "/v1/account/prefs",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.UpdatePrefs"
+        },
+        {
+          "name": "UpdateRecovery",
+          "request_type": "torchwood.client.v1.UpdateRecoveryRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "PUT",
+          "http_path": "/v1/account/recovery",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.UpdateRecovery"
+        },
+        {
+          "name": "UpdateVerification",
+          "request_type": "torchwood.client.v1.UpdateVerificationRequest",
+          "response_type": "torchwood.client.v1.Account",
+          "http_method": "PUT",
+          "http_path": "/v1/account/verification",
+          "body": "*",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.AccountService.UpdateVerification"
+        },
+        {
+          "name": "VerifyTOTPFactor",
+          "request_type": "torchwood.client.v1.VerifyTOTPFactorRequest",
+          "response_type": "torchwood.client.v1.Factor",
+          "http_method": "PUT",
+          "http_path": "/v1/account/mfa/totp",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AccountService.VerifyTOTPFactor"
+        }
+      ]
+    },
+    {
+      "plane": "client",
+      "name": "AnalyticsService",
+      "proto_package": "torchwood.client.v1",
+      "proto_file": "analytics.proto",
+      "rpc_count": 1,
+      "rpcs": [
+        {
+          "name": "IngestEvents",
+          "request_type": "torchwood.client.v1.IngestEventsRequest",
+          "response_type": "torchwood.client.v1.IngestEventsResponse",
+          "http_method": "POST",
+          "http_path": "/v1/analytics/events",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AnalyticsService.IngestEvents"
+        }
+      ]
+    },
+    {
+      "plane": "client",
+      "name": "AssetsService",
+      "proto_package": "torchwood.client.v1",
+      "proto_file": "assets.proto",
+      "rpc_count": 3,
+      "rpcs": [
+        {
+          "name": "ListAssetDefs",
+          "request_type": "torchwood.client.v1.ListAssetDefsRequest",
+          "response_type": "torchwood.client.v1.ListAssetDefsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/assets/defs",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AssetsService.ListAssetDefs"
+        },
+        {
+          "name": "ListMyAssetLedger",
+          "request_type": "torchwood.client.v1.ListMyAssetLedgerRequest",
+          "response_type": "torchwood.client.v1.ListMyAssetLedgerResponse",
+          "http_method": "GET",
+          "http_path": "/v1/assets/ledger",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AssetsService.ListMyAssetLedger"
+        },
+        {
+          "name": "ListMyAssets",
+          "request_type": "torchwood.client.v1.ListMyAssetsRequest",
+          "response_type": "torchwood.client.v1.ListMyAssetsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/assets",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.AssetsService.ListMyAssets"
+        }
+      ]
+    },
+    {
+      "plane": "client",
+      "name": "DatabasesService",
+      "proto_package": "torchwood.client.v1",
+      "proto_file": "databases.proto",
+      "rpc_count": 8,
+      "rpcs": [
+        {
+          "name": "CountDocuments",
+          "request_type": "torchwood.client.v1.CountDocumentsRequest",
+          "response_type": "torchwood.client.v1.CountDocumentsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/databases/{database_id}/collections/{collection_id}/documents:count",
+          "additional_bindings": [
+            {
+              "body": "*",
+              "method": "POST",
+              "path": "/v1/databases/{database_id}/collections/{collection_id}/documents:count"
+            }
+          ],
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.DatabasesService.CountDocuments"
+        },
+        {
+          "name": "CreateDocument",
+          "request_type": "torchwood.client.v1.CreateDocumentRequest",
+          "response_type": "torchwood.shared.v1.Document",
+          "http_method": "POST",
+          "http_path": "/v1/databases/{database_id}/collections/{collection_id}/documents",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.DatabasesService.CreateDocument"
+        },
+        {
+          "name": "DeleteDocument",
+          "request_type": "torchwood.client.v1.DeleteDocumentRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/databases/{database_id}/collections/{collection_id}/documents/{document_id}",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.DatabasesService.DeleteDocument"
+        },
+        {
+          "name": "GetDocument",
+          "request_type": "torchwood.client.v1.GetDocumentRequest",
+          "response_type": "torchwood.shared.v1.Document",
+          "http_method": "GET",
+          "http_path": "/v1/databases/{database_id}/collections/{collection_id}/documents/{document_id}",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.DatabasesService.GetDocument"
+        },
+        {
+          "name": "ListChanges",
+          "request_type": "torchwood.client.v1.ListChangesRequest",
+          "response_type": "torchwood.client.v1.ListChangesResponse",
+          "http_method": "GET",
+          "http_path": "/v1/databases/{database_id}/collections/{collection_id}/changes",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.DatabasesService.ListChanges"
+        },
+        {
+          "name": "ListDocuments",
+          "request_type": "torchwood.client.v1.ListDocumentsRequest",
+          "response_type": "torchwood.client.v1.ListDocumentsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/databases/{database_id}/collections/{collection_id}/documents",
+          "additional_bindings": [
+            {
+              "body": "query",
+              "method": "POST",
+              "path": "/v1/databases/{database_id}/collections/{collection_id}/documents:list"
+            }
+          ],
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.DatabasesService.ListDocuments"
+        },
+        {
+          "name": "UpdateDocument",
+          "request_type": "torchwood.client.v1.UpdateDocumentRequest",
+          "response_type": "torchwood.shared.v1.Document",
+          "http_method": "PATCH",
+          "http_path": "/v1/databases/{database_id}/collections/{collection_id}/documents/{document_id}",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.DatabasesService.UpdateDocument"
+        },
+        {
+          "name": "UpsertDocument",
+          "request_type": "torchwood.client.v1.UpsertDocumentRequest",
+          "response_type": "torchwood.shared.v1.Document",
+          "http_method": "PUT",
+          "http_path": "/v1/databases/{database_id}/collections/{collection_id}/documents/{document_id}",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.DatabasesService.UpsertDocument"
+        }
+      ]
+    },
+    {
+      "plane": "client",
+      "name": "FunctionsService",
+      "proto_package": "torchwood.client.v1",
+      "proto_file": "functions.proto",
+      "rpc_count": 1,
+      "rpcs": [
+        {
+          "name": "InvokeFunction",
+          "request_type": "torchwood.client.v1.InvokeFunctionRequest",
+          "response_type": "torchwood.client.v1.InvokeFunctionResponse",
+          "http_method": "POST",
+          "http_path": "/v1/functions/{function_id}:invoke",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.FunctionsService.InvokeFunction"
+        }
+      ]
+    },
+    {
+      "plane": "client",
+      "name": "GroupsService",
+      "proto_package": "torchwood.client.v1",
+      "proto_file": "groups.proto",
+      "rpc_count": 8,
+      "rpcs": [
+        {
+          "name": "CreateGroup",
+          "request_type": "torchwood.client.v1.CreateGroupRequest",
+          "response_type": "torchwood.client.v1.Group",
+          "http_method": "POST",
+          "http_path": "/v1/groups",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.GroupsService.CreateGroup"
+        },
+        {
+          "name": "CreateMembership",
+          "request_type": "torchwood.client.v1.CreateMembershipRequest",
+          "response_type": "torchwood.client.v1.Membership",
+          "http_method": "POST",
+          "http_path": "/v1/groups/{group_id}/memberships",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.GroupsService.CreateMembership"
+        },
+        {
+          "name": "DeleteGroup",
+          "request_type": "torchwood.client.v1.GetGroupRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/groups/{id}",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.GroupsService.DeleteGroup"
+        },
+        {
+          "name": "DeleteMembership",
+          "request_type": "torchwood.client.v1.GetMembershipRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/groups/{group_id}/memberships/{membership_id}",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.GroupsService.DeleteMembership"
+        },
+        {
+          "name": "GetGroup",
+          "request_type": "torchwood.client.v1.GetGroupRequest",
+          "response_type": "torchwood.client.v1.Group",
+          "http_method": "GET",
+          "http_path": "/v1/groups/{id}",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.GroupsService.GetGroup"
+        },
+        {
+          "name": "ListGroups",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.client.v1.ListGroupsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/groups",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.GroupsService.ListGroups"
+        },
+        {
+          "name": "ListMemberships",
+          "request_type": "torchwood.client.v1.ListMembershipsRequest",
+          "response_type": "torchwood.client.v1.ListMembershipsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/groups/{group_id}/memberships",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.GroupsService.ListMemberships"
+        },
+        {
+          "name": "UpdateMembershipStatus",
+          "request_type": "torchwood.client.v1.UpdateMembershipStatusRequest",
+          "response_type": "torchwood.client.v1.Membership",
+          "http_method": "PATCH",
+          "http_path": "/v1/groups/{group_id}/memberships/{membership_id}/status",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.GroupsService.UpdateMembershipStatus"
+        }
+      ]
+    },
+    {
+      "plane": "client",
+      "name": "LeaderboardsService",
+      "proto_package": "torchwood.client.v1",
+      "proto_file": "leaderboards.proto",
+      "rpc_count": 3,
+      "rpcs": [
+        {
+          "name": "GetMyLeaderboardEntry",
+          "request_type": "torchwood.client.v1.GetMyLeaderboardEntryRequest",
+          "response_type": "torchwood.shared.v1.LeaderboardScoreSnapshot",
+          "http_method": "GET",
+          "http_path": "/v1/leaderboards/{board_id}/me",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.LeaderboardsService.GetMyLeaderboardEntry"
+        },
+        {
+          "name": "ListLeaderboardTop",
+          "request_type": "torchwood.client.v1.ListLeaderboardTopRequest",
+          "response_type": "torchwood.shared.v1.ListLeaderboardTopResponse",
+          "http_method": "GET",
+          "http_path": "/v1/leaderboards/{board_id}/top",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.LeaderboardsService.ListLeaderboardTop"
+        },
+        {
+          "name": "SubmitLeaderboardScore",
+          "request_type": "torchwood.client.v1.SubmitLeaderboardScoreRequest",
+          "response_type": "torchwood.shared.v1.LeaderboardScoreSnapshot",
+          "http_method": "POST",
+          "http_path": "/v1/leaderboards/{board_id}:submit",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.LeaderboardsService.SubmitLeaderboardScore"
+        }
+      ]
+    },
+    {
+      "plane": "client",
+      "name": "PaymentsService",
+      "proto_package": "torchwood.client.v1",
+      "proto_file": "payments.proto",
+      "rpc_count": 4,
+      "rpcs": [
+        {
+          "name": "CreateOrder",
+          "request_type": "torchwood.client.v1.CreateOrderRequest",
+          "response_type": "torchwood.client.v1.CreateOrderResponse",
+          "http_method": "POST",
+          "http_path": "/v1/payments/orders",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.PaymentsService.CreateOrder"
+        },
+        {
+          "name": "GetMyOrder",
+          "request_type": "torchwood.client.v1.GetMyOrderRequest",
+          "response_type": "torchwood.client.v1.PaymentOrder",
+          "http_method": "GET",
+          "http_path": "/v1/payments/orders/{order_id}",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.PaymentsService.GetMyOrder"
+        },
+        {
+          "name": "ListMyOrders",
+          "request_type": "torchwood.client.v1.ListMyOrdersRequest",
+          "response_type": "torchwood.client.v1.ListMyOrdersResponse",
+          "http_method": "GET",
+          "http_path": "/v1/payments/orders",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.PaymentsService.ListMyOrders"
+        },
+        {
+          "name": "VerifyReceipt",
+          "request_type": "torchwood.client.v1.VerifyReceiptRequest",
+          "response_type": "torchwood.client.v1.VerifyReceiptResponse",
+          "http_method": "POST",
+          "http_path": "/v1/payments/ios/verify-receipt",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.PaymentsService.VerifyReceipt"
+        }
+      ]
+    },
+    {
+      "plane": "client",
+      "name": "RuntimeVariablesService",
+      "proto_package": "torchwood.client.v1",
+      "proto_file": "runtime_variables.proto",
+      "rpc_count": 1,
+      "rpcs": [
+        {
+          "name": "GetRuntimeVariables",
+          "request_type": "torchwood.client.v1.GetRuntimeVariablesRequest",
+          "response_type": "torchwood.client.v1.GetRuntimeVariablesResponse",
+          "http_method": "GET",
+          "http_path": "/v1/runtime-variables/{var_set_id}",
+          "rule": {
+            "client": {
+              "public": true
+            }
+          },
+          "source": "client.RuntimeVarsService.GetRuntimeVars"
+        }
+      ]
+    },
+    {
+      "plane": "client",
+      "name": "SubscriptionsService",
+      "proto_package": "torchwood.client.v1",
+      "proto_file": "subscriptions.proto",
+      "rpc_count": 4,
+      "rpcs": [
+        {
+          "name": "Cancel",
+          "request_type": "torchwood.client.v1.CancelRequest",
+          "response_type": "torchwood.client.v1.Subscription",
+          "http_method": "POST",
+          "http_path": "/v1/subscriptions/{subscription_id}:cancel",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.SubscriptionsService.Cancel"
+        },
+        {
+          "name": "GetMySubscription",
+          "request_type": "torchwood.client.v1.GetMySubscriptionRequest",
+          "response_type": "torchwood.client.v1.Subscription",
+          "http_method": "GET",
+          "http_path": "/v1/subscriptions/me",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.SubscriptionsService.GetMySubscription"
+        },
+        {
+          "name": "ListPlans",
+          "request_type": "torchwood.client.v1.ListPlansRequest",
+          "response_type": "torchwood.client.v1.ListPlansResponse",
+          "http_method": "GET",
+          "http_path": "/v1/subscriptions/plans",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.SubscriptionsService.ListPlans"
+        },
+        {
+          "name": "Subscribe",
+          "request_type": "torchwood.client.v1.SubscribeRequest",
+          "response_type": "torchwood.client.v1.SubscribeResponse",
+          "http_method": "POST",
+          "http_path": "/v1/subscriptions",
+          "body": "*",
+          "rule": {
+            "client": {
+              "endUser": true
+            }
+          },
+          "source": "client.SubscriptionsService.Subscribe"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "APIKeysService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "apikeys.proto",
+      "rpc_count": 6,
+      "rpcs": [
+        {
+          "name": "CreateAPIKey",
+          "request_type": "torchwood.server.v1.CreateAPIKeyRequest",
+          "response_type": "torchwood.server.v1.APIKeyWithSecret",
+          "http_method": "POST",
+          "http_path": "/v1/server/api-keys",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.APIKeysService.CreateAPIKey"
+        },
+        {
+          "name": "DeleteAPIKey",
+          "request_type": "torchwood.server.v1.GetAPIKeyRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/api-keys/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.APIKeysService.DeleteAPIKey"
+        },
+        {
+          "name": "GetAPIKey",
+          "request_type": "torchwood.server.v1.GetAPIKeyRequest",
+          "response_type": "torchwood.server.v1.APIKey",
+          "http_method": "GET",
+          "http_path": "/v1/server/api-keys/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.APIKeysService.GetAPIKey"
+        },
+        {
+          "name": "ListAPIKeys",
+          "request_type": "torchwood.server.v1.ListAPIKeysRequest",
+          "response_type": "torchwood.server.v1.ListAPIKeysResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/api-keys",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.APIKeysService.ListAPIKeys"
+        },
+        {
+          "name": "UpdateAPIKey",
+          "request_type": "torchwood.server.v1.UpdateAPIKeyRequest",
+          "response_type": "torchwood.server.v1.APIKey",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/api-keys/{id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.APIKeysService.UpdateAPIKey"
+        },
+        {
+          "name": "WhoAmI",
+          "request_type": "torchwood.server.v1.WhoAmIRequest",
+          "response_type": "torchwood.server.v1.WhoAmIResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/api-keys/whoami",
+          "rule": {
+            "server": {
+              "publicAccess": true
+            }
+          },
+          "source": "server.APIKeysService.WhoAmI"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "AnalyticsService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "analytics.proto",
+      "rpc_count": 7,
+      "rpcs": [
+        {
+          "name": "GetOverview",
+          "request_type": "torchwood.server.v1.GetAnalyticsOverviewRequest",
+          "response_type": "torchwood.server.v1.AnalyticsOverview",
+          "http_method": "GET",
+          "http_path": "/v1/server/analytics/overview",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "analytics:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.AnalyticsService.GetOverview"
+        },
+        {
+          "name": "IngestEvents",
+          "request_type": "torchwood.server.v1.IngestServerEventsRequest",
+          "response_type": "torchwood.server.v1.IngestEventsResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/analytics/events",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "analytics:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.AnalyticsService.IngestEvents"
+        },
+        {
+          "name": "ListEventDefinitions",
+          "request_type": "torchwood.server.v1.ListEventDefinitionsRequest",
+          "response_type": "torchwood.server.v1.ListEventDefinitionsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/analytics/event-definitions",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "analytics:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.AnalyticsService.ListEventDefinitions"
+        },
+        {
+          "name": "ListUserEvents",
+          "request_type": "torchwood.server.v1.ListUserEventsRequest",
+          "response_type": "torchwood.server.v1.ListUserEventsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/analytics/users/{user_id}/events",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "analytics:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.AnalyticsService.ListUserEvents"
+        },
+        {
+          "name": "QueryBreakdown",
+          "request_type": "torchwood.server.v1.QueryBreakdownRequest",
+          "response_type": "torchwood.server.v1.QueryBreakdownResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/analytics/breakdown",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "analytics:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.AnalyticsService.QueryBreakdown"
+        },
+        {
+          "name": "QueryRetention",
+          "request_type": "torchwood.server.v1.QueryRetentionRequest",
+          "response_type": "torchwood.server.v1.QueryRetentionResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/analytics/retention",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "analytics:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.AnalyticsService.QueryRetention"
+        },
+        {
+          "name": "QueryTimeseries",
+          "request_type": "torchwood.server.v1.QueryTimeseriesRequest",
+          "response_type": "torchwood.server.v1.QueryTimeseriesResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/analytics/timeseries",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "analytics:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.AnalyticsService.QueryTimeseries"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "AssetsService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "assets.proto",
+      "rpc_count": 14,
+      "rpcs": [
+        {
+          "name": "Consume",
+          "request_type": "torchwood.server.v1.ConsumeRequest",
+          "response_type": "torchwood.server.v1.AssetOpResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/assets:consume",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.AssetsService.Consume"
+        },
+        {
+          "name": "CreateAssetDef",
+          "request_type": "torchwood.server.v1.CreateAssetDefRequest",
+          "response_type": "torchwood.server.v1.AssetDef",
+          "http_method": "POST",
+          "http_path": "/v1/server/assets/defs",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.AssetsService.CreateAssetDef"
+        },
+        {
+          "name": "DeleteAssetDef",
+          "request_type": "torchwood.server.v1.DeleteAssetDefRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/assets/defs/{def_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.AssetsService.DeleteAssetDef"
+        },
+        {
+          "name": "Expire",
+          "request_type": "torchwood.server.v1.ExpireRequest",
+          "response_type": "torchwood.server.v1.AssetOpResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/assets:expire",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.AssetsService.Expire"
+        },
+        {
+          "name": "GetAssetDef",
+          "request_type": "torchwood.server.v1.GetAssetDefRequest",
+          "response_type": "torchwood.server.v1.AssetDef",
+          "http_method": "GET",
+          "http_path": "/v1/server/assets/defs/{def_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.AssetsService.GetAssetDef"
+        },
+        {
+          "name": "Grant",
+          "request_type": "torchwood.server.v1.GrantRequest",
+          "response_type": "torchwood.server.v1.AssetOpResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/assets:grant",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.AssetsService.Grant"
+        },
+        {
+          "name": "ListAssetDefs",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.server.v1.ListAssetDefsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/assets/defs",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.AssetsService.ListAssetDefs"
+        },
+        {
+          "name": "ListDefAssets",
+          "request_type": "torchwood.server.v1.ListDefAssetsRequest",
+          "response_type": "torchwood.server.v1.ListDefAssetsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/assets/defs/{def_id}/holders",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.AssetsService.ListDefAssets"
+        },
+        {
+          "name": "ListUserAssets",
+          "request_type": "torchwood.server.v1.ListUserAssetsRequest",
+          "response_type": "torchwood.server.v1.ListUserAssetsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/assets/users/{owner_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.AssetsService.ListUserAssets"
+        },
+        {
+          "name": "ListUserLedger",
+          "request_type": "torchwood.server.v1.ListUserLedgerRequest",
+          "response_type": "torchwood.server.v1.ListUserLedgerResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/assets/users/{owner_id}/ledger",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.AssetsService.ListUserLedger"
+        },
+        {
+          "name": "Mutate",
+          "request_type": "torchwood.server.v1.MutateRequest",
+          "response_type": "torchwood.server.v1.AssetOpResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/assets:mutate",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.AssetsService.Mutate"
+        },
+        {
+          "name": "Reconcile",
+          "request_type": "torchwood.server.v1.ReconcileRequest",
+          "response_type": "torchwood.server.v1.ReconcileResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/assets:reconcile",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.AssetsService.Reconcile"
+        },
+        {
+          "name": "Transfer",
+          "request_type": "torchwood.server.v1.TransferRequest",
+          "response_type": "torchwood.server.v1.AssetOpResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/assets:transfer",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.AssetsService.Transfer"
+        },
+        {
+          "name": "UpdateAssetDef",
+          "request_type": "torchwood.server.v1.UpdateAssetDefRequest",
+          "response_type": "torchwood.server.v1.AssetDef",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/assets/defs/{def_id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "assets:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.AssetsService.UpdateAssetDef"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "AuditLogsService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "audit_logs.proto",
+      "rpc_count": 1,
+      "rpcs": [
+        {
+          "name": "ListAuditLogs",
+          "request_type": "torchwood.server.v1.ListAuditLogsRequest",
+          "response_type": "torchwood.server.v1.ListAuditLogsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/audit-logs",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "audit_logs:read",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.AuditLogsService.ListAuditLogs"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "AuthService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "auth.proto",
+      "rpc_count": 1,
+      "rpcs": [
+        {
+          "name": "VerifyToken",
+          "request_type": "torchwood.server.v1.VerifyTokenRequest",
+          "response_type": "torchwood.server.v1.VerifyTokenResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/auth/tokens:verify",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "users:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.AuthService.VerifyToken"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "BillingService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "billing.proto",
+      "rpc_count": 3,
+      "rpcs": [
+        {
+          "name": "GetUsage",
+          "request_type": "torchwood.server.v1.GetUsageRequest",
+          "response_type": "torchwood.server.v1.Usage",
+          "http_method": "GET",
+          "http_path": "/v1/server/billing/usage",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "billing:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.BillingService.GetUsage"
+        },
+        {
+          "name": "ListRollups",
+          "request_type": "torchwood.server.v1.ListRollupsRequest",
+          "response_type": "torchwood.server.v1.ListRollupsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/billing/rollups",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "billing:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.BillingService.ListRollups"
+        },
+        {
+          "name": "ListStatements",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.server.v1.ListStatementsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/billing/statements",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "billing:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.BillingService.ListStatements"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "DatabasesService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "databases.proto",
+      "rpc_count": 29,
+      "rpcs": [
+        {
+          "name": "AggregateDocuments",
+          "request_type": "torchwood.server.v1.AggregateDocumentsRequest",
+          "response_type": "torchwood.server.v1.AggregateDocumentsResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/documents:aggregate",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:read",
+                "adminAccess": {},
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.AggregateDocuments"
+        },
+        {
+          "name": "BulkDeleteDocuments",
+          "request_type": "torchwood.server.v1.BulkDeleteDocumentsRequest",
+          "response_type": "torchwood.server.v1.BulkDocumentsResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/documents:bulkDelete",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.BulkDeleteDocuments"
+        },
+        {
+          "name": "BulkUpdateDocuments",
+          "request_type": "torchwood.server.v1.BulkUpdateDocumentsRequest",
+          "response_type": "torchwood.server.v1.BulkDocumentsResponse",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/documents:bulkUpdate",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.BulkUpdateDocuments"
+        },
+        {
+          "name": "CountDocuments",
+          "request_type": "torchwood.server.v1.CountDocumentsRequest",
+          "response_type": "torchwood.server.v1.CountDocumentsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/documents:count",
+          "additional_bindings": [
+            {
+              "body": "*",
+              "method": "POST",
+              "path": "/v1/server/databases/{database_id}/collections/{collection_id}/documents:count"
+            }
+          ],
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:read",
+                "adminAccess": {},
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.CountDocuments"
+        },
+        {
+          "name": "CreateAttribute",
+          "request_type": "torchwood.server.v1.CreateAttributeRequest",
+          "response_type": "torchwood.server.v1.Attribute",
+          "http_method": "POST",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/attributes",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.CreateAttribute"
+        },
+        {
+          "name": "CreateCollection",
+          "request_type": "torchwood.server.v1.CreateCollectionRequest",
+          "response_type": "torchwood.server.v1.Collection",
+          "http_method": "POST",
+          "http_path": "/v1/server/databases/{database_id}/collections",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.CreateCollection"
+        },
+        {
+          "name": "CreateDatabase",
+          "request_type": "torchwood.server.v1.CreateDatabaseRequest",
+          "response_type": "torchwood.server.v1.Database",
+          "http_method": "POST",
+          "http_path": "/v1/server/databases",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.CreateDatabase"
+        },
+        {
+          "name": "CreateDocument",
+          "request_type": "torchwood.server.v1.CreateDocumentRequest",
+          "response_type": "torchwood.shared.v1.Document",
+          "http_method": "POST",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/documents",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.CreateDocument"
+        },
+        {
+          "name": "CreateIndex",
+          "request_type": "torchwood.server.v1.CreateIndexRequest",
+          "response_type": "torchwood.server.v1.Index",
+          "http_method": "POST",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/indexes",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.CreateIndex"
+        },
+        {
+          "name": "DeleteAttribute",
+          "request_type": "torchwood.server.v1.DeleteAttributeRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/attributes/{key}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.DeleteAttribute"
+        },
+        {
+          "name": "DeleteCollection",
+          "request_type": "torchwood.server.v1.GetCollectionRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.DeleteCollection"
+        },
+        {
+          "name": "DeleteDatabase",
+          "request_type": "torchwood.server.v1.GetDatabaseRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/databases/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.DeleteDatabase"
+        },
+        {
+          "name": "DeleteDocument",
+          "request_type": "torchwood.server.v1.DeleteDocumentRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/documents/{document_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.DeleteDocument"
+        },
+        {
+          "name": "DeleteIndex",
+          "request_type": "torchwood.server.v1.DeleteIndexRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/indexes/{index_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.DeleteIndex"
+        },
+        {
+          "name": "ExecuteTransactions",
+          "request_type": "torchwood.server.v1.ExecuteTransactionsRequest",
+          "response_type": "torchwood.server.v1.ExecuteTransactionsResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/databases/{database_id}/documents:execute-tx",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.ExecuteTransactions"
+        },
+        {
+          "name": "ExportCollectionSchema",
+          "request_type": "torchwood.server.v1.ExportCollectionSchemaRequest",
+          "response_type": "torchwood.server.v1.ExportCollectionSchemaResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}:exportSchema",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:read",
+                "adminAccess": {},
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.ExportCollectionSchema"
+        },
+        {
+          "name": "GetCollection",
+          "request_type": "torchwood.server.v1.GetCollectionRequest",
+          "response_type": "torchwood.server.v1.Collection",
+          "http_method": "GET",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:read",
+                "adminAccess": {},
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.GetCollection"
+        },
+        {
+          "name": "GetDatabase",
+          "request_type": "torchwood.server.v1.GetDatabaseRequest",
+          "response_type": "torchwood.server.v1.Database",
+          "http_method": "GET",
+          "http_path": "/v1/server/databases/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:read",
+                "adminAccess": {},
+                "targetInstanceField": "id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.GetDatabase"
+        },
+        {
+          "name": "GetDocument",
+          "request_type": "torchwood.server.v1.GetDocumentRequest",
+          "response_type": "torchwood.shared.v1.Document",
+          "http_method": "GET",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/documents/{document_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:read",
+                "adminAccess": {},
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.GetDocument"
+        },
+        {
+          "name": "ListChanges",
+          "request_type": "torchwood.server.v1.ListChangesRequest",
+          "response_type": "torchwood.server.v1.ListChangesResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/changes",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:read",
+                "adminAccess": {},
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.ListChanges"
+        },
+        {
+          "name": "ListCollections",
+          "request_type": "torchwood.server.v1.ListCollectionsRequest",
+          "response_type": "torchwood.server.v1.ListCollectionsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/databases/{database_id}/collections",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:read",
+                "adminAccess": {},
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.ListCollections"
+        },
+        {
+          "name": "ListDatabases",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.server.v1.ListDatabasesResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/databases",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.DatabasesService.ListDatabases"
+        },
+        {
+          "name": "ListDocuments",
+          "request_type": "torchwood.server.v1.ListDocumentsRequest",
+          "response_type": "torchwood.server.v1.ListDocumentsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/documents",
+          "additional_bindings": [
+            {
+              "body": "query",
+              "method": "POST",
+              "path": "/v1/server/databases/{database_id}/collections/{collection_id}/documents:list"
+            }
+          ],
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:read",
+                "adminAccess": {},
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.ListDocuments"
+        },
+        {
+          "name": "MigrateAttribute",
+          "request_type": "torchwood.server.v1.MigrateAttributeRequest",
+          "response_type": "torchwood.server.v1.AttributeMigration",
+          "http_method": "POST",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/attributes/{key}:migrate",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.MigrateAttribute"
+        },
+        {
+          "name": "RestoreAttribute",
+          "request_type": "torchwood.server.v1.RestoreAttributeRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "POST",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/attributes/{key}:restore",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.RestoreAttribute"
+        },
+        {
+          "name": "RetireAttribute",
+          "request_type": "torchwood.server.v1.RetireAttributeRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "POST",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/attributes/{key}:retire",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.RetireAttribute"
+        },
+        {
+          "name": "UpdateCollection",
+          "request_type": "torchwood.server.v1.UpdateCollectionRequest",
+          "response_type": "torchwood.server.v1.Collection",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.UpdateCollection"
+        },
+        {
+          "name": "UpdateDocument",
+          "request_type": "torchwood.server.v1.UpdateDocumentRequest",
+          "response_type": "torchwood.shared.v1.Document",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/documents/{document_id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.UpdateDocument"
+        },
+        {
+          "name": "UpsertDocument",
+          "request_type": "torchwood.server.v1.UpsertDocumentRequest",
+          "response_type": "torchwood.shared.v1.Document",
+          "http_method": "PUT",
+          "http_path": "/v1/server/databases/{database_id}/collections/{collection_id}/documents/{document_id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "databases:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "database_id"
+              }
+            }
+          },
+          "source": "server.DatabasesService.UpsertDocument"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "FunctionsService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "functions.proto",
+      "rpc_count": 14,
+      "rpcs": [
+        {
+          "name": "CreateFunction",
+          "request_type": "torchwood.server.v1.CreateFunctionRequest",
+          "response_type": "torchwood.server.v1.CreateFunctionResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/functions",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.FunctionsService.CreateFunction"
+        },
+        {
+          "name": "CreateFunctionTrigger",
+          "request_type": "torchwood.server.v1.CreateFunctionTriggerRequest",
+          "response_type": "torchwood.server.v1.FunctionTrigger",
+          "http_method": "POST",
+          "http_path": "/v1/server/functions/{function_id}/triggers",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.FunctionsService.CreateFunctionTrigger"
+        },
+        {
+          "name": "DeleteFunction",
+          "request_type": "torchwood.server.v1.GetFunctionRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/functions/{function_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.FunctionsService.DeleteFunction"
+        },
+        {
+          "name": "DeleteFunctionTrigger",
+          "request_type": "torchwood.server.v1.DeleteFunctionTriggerRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/functions/{function_id}/triggers/{trigger_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.FunctionsService.DeleteFunctionTrigger"
+        },
+        {
+          "name": "GetFunction",
+          "request_type": "torchwood.server.v1.GetFunctionRequest",
+          "response_type": "torchwood.server.v1.Function",
+          "http_method": "GET",
+          "http_path": "/v1/server/functions/{function_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.FunctionsService.GetFunction"
+        },
+        {
+          "name": "GetInvocation",
+          "request_type": "torchwood.server.v1.GetInvocationRequest",
+          "response_type": "torchwood.server.v1.Invocation",
+          "http_method": "GET",
+          "http_path": "/v1/server/functions/{function_id}/invocations/{invocation_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.FunctionsService.GetInvocation"
+        },
+        {
+          "name": "InvokeFunction",
+          "request_type": "torchwood.server.v1.InvokeFunctionRequest",
+          "response_type": "torchwood.server.v1.Invocation",
+          "http_method": "POST",
+          "http_path": "/v1/server/functions/{function_id}:invoke",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.FunctionsService.InvokeFunction"
+        },
+        {
+          "name": "ListFunctionTriggers",
+          "request_type": "torchwood.server.v1.GetFunctionRequest",
+          "response_type": "torchwood.server.v1.ListFunctionTriggersResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/functions/{function_id}/triggers",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.FunctionsService.ListFunctionTriggers"
+        },
+        {
+          "name": "ListFunctions",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.server.v1.ListFunctionsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/functions",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.FunctionsService.ListFunctions"
+        },
+        {
+          "name": "ListInvocations",
+          "request_type": "torchwood.server.v1.ListInvocationsRequest",
+          "response_type": "torchwood.server.v1.ListInvocationsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/functions/{function_id}/invocations",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.FunctionsService.ListInvocations"
+        },
+        {
+          "name": "RotateFunctionSecret",
+          "request_type": "torchwood.server.v1.RotateFunctionSecretRequest",
+          "response_type": "torchwood.server.v1.FunctionSecret",
+          "http_method": "POST",
+          "http_path": "/v1/server/functions/{function_id}:rotate-secret",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.FunctionsService.RotateFunctionSecret"
+        },
+        {
+          "name": "RotateFunctionTriggerToken",
+          "request_type": "torchwood.server.v1.RotateFunctionTriggerTokenRequest",
+          "response_type": "torchwood.server.v1.FunctionTrigger",
+          "http_method": "POST",
+          "http_path": "/v1/server/functions/{function_id}/triggers/{trigger_id}:rotate-token",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.FunctionsService.RotateFunctionTriggerToken"
+        },
+        {
+          "name": "SetFunctionScopes",
+          "request_type": "torchwood.server.v1.SetFunctionScopesRequest",
+          "response_type": "torchwood.server.v1.Function",
+          "http_method": "PUT",
+          "http_path": "/v1/server/functions/{function_id}/scopes",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.FunctionsService.SetFunctionScopes"
+        },
+        {
+          "name": "UpdateFunction",
+          "request_type": "torchwood.server.v1.UpdateFunctionRequest",
+          "response_type": "torchwood.server.v1.Function",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/functions/{function_id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.FunctionsService.UpdateFunction"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "GroupsService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "groups.proto",
+      "rpc_count": 12,
+      "rpcs": [
+        {
+          "name": "CreateGroup",
+          "request_type": "torchwood.server.v1.CreateGroupRequest",
+          "response_type": "torchwood.server.v1.Group",
+          "http_method": "POST",
+          "http_path": "/v1/server/groups",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "groups:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.GroupsService.CreateGroup"
+        },
+        {
+          "name": "CreateMembership",
+          "request_type": "torchwood.server.v1.CreateMembershipRequest",
+          "response_type": "torchwood.server.v1.Membership",
+          "http_method": "POST",
+          "http_path": "/v1/server/groups/{group_id}/memberships",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "groups:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.GroupsService.CreateMembership"
+        },
+        {
+          "name": "DeleteGroup",
+          "request_type": "torchwood.server.v1.GetGroupRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/groups/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "groups:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.GroupsService.DeleteGroup"
+        },
+        {
+          "name": "DeleteMembership",
+          "request_type": "torchwood.server.v1.GetMembershipRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/groups/{group_id}/memberships/{membership_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "groups:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.GroupsService.DeleteMembership"
+        },
+        {
+          "name": "GetGroup",
+          "request_type": "torchwood.server.v1.GetGroupRequest",
+          "response_type": "torchwood.server.v1.Group",
+          "http_method": "GET",
+          "http_path": "/v1/server/groups/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "groups:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.GroupsService.GetGroup"
+        },
+        {
+          "name": "GetGroupPrefs",
+          "request_type": "torchwood.server.v1.GetGroupRequest",
+          "response_type": "torchwood.server.v1.GetGroupPrefsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/groups/{id}/prefs",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "groups:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.GroupsService.GetGroupPrefs"
+        },
+        {
+          "name": "GetMembership",
+          "request_type": "torchwood.server.v1.GetMembershipRequest",
+          "response_type": "torchwood.server.v1.Membership",
+          "http_method": "GET",
+          "http_path": "/v1/server/groups/{group_id}/memberships/{membership_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "groups:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.GroupsService.GetMembership"
+        },
+        {
+          "name": "ListGroups",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.server.v1.ListGroupsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/groups",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "groups:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.GroupsService.ListGroups"
+        },
+        {
+          "name": "ListMemberships",
+          "request_type": "torchwood.server.v1.ListMembershipsRequest",
+          "response_type": "torchwood.server.v1.ListMembershipsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/groups/{group_id}/memberships",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "groups:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.GroupsService.ListMemberships"
+        },
+        {
+          "name": "UpdateGroupPrefs",
+          "request_type": "torchwood.server.v1.UpdateGroupPrefsRequest",
+          "response_type": "torchwood.server.v1.GetGroupPrefsResponse",
+          "http_method": "PUT",
+          "http_path": "/v1/server/groups/{id}/prefs",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "groups:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.GroupsService.UpdateGroupPrefs"
+        },
+        {
+          "name": "UpdateMembership",
+          "request_type": "torchwood.server.v1.UpdateMembershipRequest",
+          "response_type": "torchwood.server.v1.Membership",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/groups/{group_id}/memberships/{membership_id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "groups:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.GroupsService.UpdateMembership"
+        },
+        {
+          "name": "UpdateMembershipStatus",
+          "request_type": "torchwood.server.v1.UpdateMembershipStatusRequest",
+          "response_type": "torchwood.server.v1.Membership",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/groups/{group_id}/memberships/{membership_id}/status",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "groups:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.GroupsService.UpdateMembershipStatus"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "HealthService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "health.proto",
+      "rpc_count": 2,
+      "rpcs": [
+        {
+          "name": "Check",
+          "request_type": "torchwood.server.v1.HealthCheckRequest",
+          "response_type": "torchwood.server.v1.HealthCheckResponse",
+          "http_method": "GET",
+          "http_path": "/v1/health",
+          "rule": {
+            "server": {
+              "publicAccess": true
+            }
+          },
+          "source": "server.HealthService.Check"
+        },
+        {
+          "name": "GetVersion",
+          "request_type": "torchwood.server.v1.GetVersionRequest",
+          "response_type": "torchwood.server.v1.GetVersionResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/health/version",
+          "rule": {
+            "server": {
+              "publicAccess": true
+            }
+          },
+          "source": "server.HealthService.GetVersion"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "LeaderboardsService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "leaderboards.proto",
+      "rpc_count": 10,
+      "rpcs": [
+        {
+          "name": "CreateLeaderboardBoard",
+          "request_type": "torchwood.server.v1.CreateLeaderboardBoardRequest",
+          "response_type": "torchwood.shared.v1.LeaderboardBoard",
+          "http_method": "POST",
+          "http_path": "/v1/server/leaderboards/boards",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "leaderboards:admin",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.LeaderboardsService.CreateLeaderboardBoard"
+        },
+        {
+          "name": "GetLeaderboardBoard",
+          "request_type": "torchwood.server.v1.GetLeaderboardBoardRequest",
+          "response_type": "torchwood.shared.v1.LeaderboardBoard",
+          "http_method": "GET",
+          "http_path": "/v1/server/leaderboards/boards/{board_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "leaderboards:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.LeaderboardsService.GetLeaderboardBoard"
+        },
+        {
+          "name": "GetLeaderboardEntry",
+          "request_type": "torchwood.server.v1.GetLeaderboardEntryRequest",
+          "response_type": "torchwood.shared.v1.LeaderboardScoreSnapshot",
+          "http_method": "GET",
+          "http_path": "/v1/server/leaderboards/{board_id}/entries/{subject_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "leaderboards:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.LeaderboardsService.GetLeaderboardEntry"
+        },
+        {
+          "name": "GetLeaderboardSettlement",
+          "request_type": "torchwood.server.v1.GetLeaderboardSettlementRequest",
+          "response_type": "torchwood.server.v1.GetLeaderboardSettlementResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/leaderboards/{board_id}/settlements/{period}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "leaderboards:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.LeaderboardsService.GetLeaderboardSettlement"
+        },
+        {
+          "name": "ListLeaderboardBoardPeriods",
+          "request_type": "torchwood.server.v1.ListLeaderboardBoardPeriodsRequest",
+          "response_type": "torchwood.server.v1.ListLeaderboardBoardPeriodsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/leaderboards/boards/{board_id}/periods",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "leaderboards:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.LeaderboardsService.ListLeaderboardBoardPeriods"
+        },
+        {
+          "name": "ListLeaderboardBoards",
+          "request_type": "torchwood.server.v1.ListLeaderboardBoardsRequest",
+          "response_type": "torchwood.server.v1.ListLeaderboardBoardsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/leaderboards/boards",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "leaderboards:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.LeaderboardsService.ListLeaderboardBoards"
+        },
+        {
+          "name": "ListLeaderboardSettlements",
+          "request_type": "torchwood.server.v1.ListLeaderboardSettlementsRequest",
+          "response_type": "torchwood.server.v1.ListLeaderboardSettlementsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/leaderboards/{board_id}/settlements",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "leaderboards:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.LeaderboardsService.ListLeaderboardSettlements"
+        },
+        {
+          "name": "ListLeaderboardTop",
+          "request_type": "torchwood.server.v1.ListLeaderboardTopRequest",
+          "response_type": "torchwood.shared.v1.ListLeaderboardTopResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/leaderboards/{board_id}/top",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "leaderboards:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.LeaderboardsService.ListLeaderboardTop"
+        },
+        {
+          "name": "SubmitLeaderboardScore",
+          "request_type": "torchwood.server.v1.SubmitLeaderboardScoreRequest",
+          "response_type": "torchwood.shared.v1.LeaderboardScoreSnapshot",
+          "http_method": "POST",
+          "http_path": "/v1/server/leaderboards/{board_id}:submit",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "leaderboards:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.LeaderboardsService.SubmitLeaderboardScore"
+        },
+        {
+          "name": "UpdateLeaderboardBoard",
+          "request_type": "torchwood.server.v1.UpdateLeaderboardBoardRequest",
+          "response_type": "torchwood.shared.v1.LeaderboardBoard",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/leaderboards/boards/{board_id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "leaderboards:admin",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.LeaderboardsService.UpdateLeaderboardBoard"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "OAuthProvidersService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "oauth_providers.proto",
+      "rpc_count": 3,
+      "rpcs": [
+        {
+          "name": "DeleteOAuthProvider",
+          "request_type": "torchwood.server.v1.DeleteOAuthProviderRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/oauth-providers/{provider}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "oauthproviders:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.OAuthProvidersService.DeleteOAuthProvider"
+        },
+        {
+          "name": "ListOAuthProviders",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.server.v1.ListOAuthProvidersResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/oauth-providers",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "oauthproviders:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.OAuthProvidersService.ListOAuthProviders"
+        },
+        {
+          "name": "UpsertOAuthProvider",
+          "request_type": "torchwood.server.v1.UpsertOAuthProviderRequest",
+          "response_type": "torchwood.server.v1.OAuthProvider",
+          "http_method": "PUT",
+          "http_path": "/v1/server/oauth-providers/{provider}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "oauthproviders:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.OAuthProvidersService.UpsertOAuthProvider"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "OutboxService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "outbox.proto",
+      "rpc_count": 2,
+      "rpcs": [
+        {
+          "name": "ListDeadLetters",
+          "request_type": "torchwood.server.v1.ListDeadLettersRequest",
+          "response_type": "torchwood.server.v1.ListDeadLettersResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/outbox/dead-letters",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "outbox:read",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.OutboxService.ListDeadLetters"
+        },
+        {
+          "name": "ReplayDeadLetter",
+          "request_type": "torchwood.server.v1.ReplayDeadLetterRequest",
+          "response_type": "torchwood.server.v1.ReplayDeadLetterResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/outbox/dead-letters/{event_id}:replay",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "outbox:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.OutboxService.ReplayDeadLetter"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "PaymentsService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "payments.proto",
+      "rpc_count": 4,
+      "rpcs": [
+        {
+          "name": "GetOrder",
+          "request_type": "torchwood.server.v1.GetOrderRequest",
+          "response_type": "torchwood.server.v1.PaymentOrder",
+          "http_method": "GET",
+          "http_path": "/v1/server/payments/orders/{order_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "payments:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.PaymentsService.GetOrder"
+        },
+        {
+          "name": "ListOrders",
+          "request_type": "torchwood.server.v1.ListOrdersRequest",
+          "response_type": "torchwood.server.v1.ListOrdersResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/payments/orders",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "payments:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.PaymentsService.ListOrders"
+        },
+        {
+          "name": "ManualFulfill",
+          "request_type": "torchwood.server.v1.ManualFulfillRequest",
+          "response_type": "torchwood.server.v1.ManualFulfillResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/payments/orders/{order_id}:fulfill",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "payments:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.PaymentsService.ManualFulfill"
+        },
+        {
+          "name": "Refund",
+          "request_type": "torchwood.server.v1.RefundRequest",
+          "response_type": "torchwood.server.v1.PaymentOrder",
+          "http_method": "POST",
+          "http_path": "/v1/server/payments/orders/{order_id}:refund",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "payments:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.PaymentsService.Refund"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "ProjectsService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "projects.proto",
+      "rpc_count": 9,
+      "rpcs": [
+        {
+          "name": "CreateInviteCode",
+          "request_type": "torchwood.server.v1.CreateInviteCodeRequest",
+          "response_type": "torchwood.server.v1.InviteCode",
+          "http_method": "POST",
+          "http_path": "/v1/server/projects/{project_id}/invite-codes",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.ProjectsService.CreateInviteCode"
+        },
+        {
+          "name": "CreateProject",
+          "request_type": "torchwood.server.v1.CreateProjectRequest",
+          "response_type": "torchwood.server.v1.Project",
+          "http_method": "POST",
+          "http_path": "/v1/server/projects",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.ProjectsService.CreateProject"
+        },
+        {
+          "name": "DeleteInviteCode",
+          "request_type": "torchwood.server.v1.DeleteInviteCodeRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/projects/{project_id}/invite-codes/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.ProjectsService.DeleteInviteCode"
+        },
+        {
+          "name": "DeleteProject",
+          "request_type": "torchwood.server.v1.GetProjectRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/projects/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.ProjectsService.DeleteProject"
+        },
+        {
+          "name": "GetProject",
+          "request_type": "torchwood.server.v1.GetProjectRequest",
+          "response_type": "torchwood.server.v1.Project",
+          "http_method": "GET",
+          "http_path": "/v1/server/projects/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "projects:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.ProjectsService.GetProject"
+        },
+        {
+          "name": "ListInviteCodes",
+          "request_type": "torchwood.server.v1.ListInviteCodesRequest",
+          "response_type": "torchwood.server.v1.ListInviteCodesResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/projects/{project_id}/invite-codes",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.ProjectsService.ListInviteCodes"
+        },
+        {
+          "name": "ListProjects",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.server.v1.ListProjectsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/projects",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "projects:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.ProjectsService.ListProjects"
+        },
+        {
+          "name": "UpdateOAuthRedirectAllowlist",
+          "request_type": "torchwood.server.v1.UpdateOAuthRedirectAllowlistRequest",
+          "response_type": "torchwood.server.v1.Project",
+          "http_method": "PUT",
+          "http_path": "/v1/server/projects/{project_id}/oauth-redirect-allowlist",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.ProjectsService.UpdateOAuthRedirectAllowlist"
+        },
+        {
+          "name": "UpdateProject",
+          "request_type": "torchwood.server.v1.UpdateProjectRequest",
+          "response_type": "torchwood.server.v1.Project",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/projects/{id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "projects:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.ProjectsService.UpdateProject"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "RunbookService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "runbook.proto",
+      "rpc_count": 3,
+      "rpcs": [
+        {
+          "name": "DeleteRunbookStep",
+          "request_type": "torchwood.server.v1.DeleteRunbookStepRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/runbooks/{runbook}/steps/{version}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runbooks:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.RunbookService.DeleteRunbookStep"
+        },
+        {
+          "name": "GetRunbookState",
+          "request_type": "torchwood.server.v1.GetRunbookStateRequest",
+          "response_type": "torchwood.server.v1.GetRunbookStateResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/runbooks/{runbook}/steps",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runbooks:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.RunbookService.GetRunbookState"
+        },
+        {
+          "name": "RecordRunbookStep",
+          "request_type": "torchwood.server.v1.RecordRunbookStepRequest",
+          "response_type": "torchwood.server.v1.RecordRunbookStepResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/runbooks/{runbook}/steps",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runbooks:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.RunbookService.RecordRunbookStep"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "RuntimeVariablesService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "runtime_variables.proto",
+      "rpc_count": 13,
+      "rpcs": [
+        {
+          "name": "CreateRuntimeVariable",
+          "request_type": "torchwood.server.v1.CreateRuntimeVariableRequest",
+          "response_type": "torchwood.server.v1.RuntimeVariable",
+          "http_method": "POST",
+          "http_path": "/v1/server/runtime-variable-sets/{var_set_id}/variables",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.CreateRuntimeVar"
+        },
+        {
+          "name": "CreateVariableSet",
+          "request_type": "torchwood.server.v1.CreateVariableSetRequest",
+          "response_type": "torchwood.server.v1.VariableSet",
+          "http_method": "POST",
+          "http_path": "/v1/server/runtime-variable-sets",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.CreateVarSet"
+        },
+        {
+          "name": "DeleteRuntimeVariable",
+          "request_type": "torchwood.server.v1.DeleteRuntimeVariableRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/runtime-variable-sets/{var_set_id}/variables/{key}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.DeleteRuntimeVar"
+        },
+        {
+          "name": "DeleteVariableSet",
+          "request_type": "torchwood.server.v1.DeleteVariableSetRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/runtime-variable-sets/{var_set_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.DeleteVarSet"
+        },
+        {
+          "name": "GetRuntimeVariable",
+          "request_type": "torchwood.server.v1.GetRuntimeVariableRequest",
+          "response_type": "torchwood.server.v1.RuntimeVariable",
+          "http_method": "GET",
+          "http_path": "/v1/server/runtime-variable-sets/{var_set_id}/variables/{key}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.GetRuntimeVar"
+        },
+        {
+          "name": "GetRuntimeVariableVersion",
+          "request_type": "torchwood.server.v1.GetRuntimeVariableVersionRequest",
+          "response_type": "torchwood.server.v1.GetRuntimeVariableVersionResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/runtime-variable-sets/{var_set_id}/versions/{revision}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.GetRuntimeVarVersion"
+        },
+        {
+          "name": "GetVariableSet",
+          "request_type": "torchwood.server.v1.GetVariableSetRequest",
+          "response_type": "torchwood.server.v1.VariableSet",
+          "http_method": "GET",
+          "http_path": "/v1/server/runtime-variable-sets/{var_set_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.GetVarSet"
+        },
+        {
+          "name": "ListRuntimeVariableVersions",
+          "request_type": "torchwood.server.v1.ListRuntimeVariableVersionsRequest",
+          "response_type": "torchwood.server.v1.ListRuntimeVariableVersionsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/runtime-variable-sets/{var_set_id}/versions",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.ListRuntimeVarVersions"
+        },
+        {
+          "name": "ListRuntimeVariables",
+          "request_type": "torchwood.server.v1.ListRuntimeVariablesRequest",
+          "response_type": "torchwood.server.v1.ListRuntimeVariablesResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/runtime-variable-sets/{var_set_id}/variables",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.ListRuntimeVars"
+        },
+        {
+          "name": "ListVariableSets",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.server.v1.ListVariableSetsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/runtime-variable-sets",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.ListVarSets"
+        },
+        {
+          "name": "RollbackRuntimeVariable",
+          "request_type": "torchwood.server.v1.RollbackRuntimeVariableRequest",
+          "response_type": "torchwood.server.v1.RuntimeVariableVersion",
+          "http_method": "POST",
+          "http_path": "/v1/server/runtime-variable-sets/{var_set_id}/versions:rollback",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.RollbackRuntimeVar"
+        },
+        {
+          "name": "UpdateRuntimeVariable",
+          "request_type": "torchwood.server.v1.UpdateRuntimeVariableRequest",
+          "response_type": "torchwood.server.v1.RuntimeVariable",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/runtime-variable-sets/{var_set_id}/variables/{key}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.UpdateRuntimeVar"
+        },
+        {
+          "name": "UpdateVariableSet",
+          "request_type": "torchwood.server.v1.UpdateVariableSetRequest",
+          "response_type": "torchwood.server.v1.VariableSet",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/runtime-variable-sets/{var_set_id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "runtime_variables:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.RuntimeVarsService.UpdateVarSet"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "StorageService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "storage.proto",
+      "rpc_count": 12,
+      "rpcs": [
+        {
+          "name": "CreateBucket",
+          "request_type": "torchwood.server.v1.CreateBucketRequest",
+          "response_type": "torchwood.server.v1.Bucket",
+          "http_method": "POST",
+          "http_path": "/v1/server/storage/buckets",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "storage:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.StorageService.CreateBucket"
+        },
+        {
+          "name": "CreateFile",
+          "request_type": "torchwood.server.v1.CreateFileRequest",
+          "response_type": "torchwood.server.v1.File",
+          "http_method": "POST",
+          "http_path": "/v1/server/storage/buckets/{bucket_id}/files",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "storage:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "bucket_id"
+              }
+            }
+          },
+          "source": "server.StorageService.CreateFile"
+        },
+        {
+          "name": "CreateFileToken",
+          "request_type": "torchwood.server.v1.CreateFileTokenRequest",
+          "response_type": "torchwood.server.v1.FileToken",
+          "http_method": "POST",
+          "http_path": "/v1/server/storage/buckets/{bucket_id}/files/{file_id}/tokens",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "storage:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "bucket_id"
+              }
+            }
+          },
+          "source": "server.StorageService.CreateFileToken"
+        },
+        {
+          "name": "DeleteBucket",
+          "request_type": "torchwood.server.v1.GetBucketRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/storage/buckets/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "storage:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "id"
+              }
+            }
+          },
+          "source": "server.StorageService.DeleteBucket"
+        },
+        {
+          "name": "DeleteFile",
+          "request_type": "torchwood.server.v1.GetFileRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/storage/buckets/{bucket_id}/files/{file_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "storage:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "bucket_id"
+              }
+            }
+          },
+          "source": "server.StorageService.DeleteFile"
+        },
+        {
+          "name": "GetBucket",
+          "request_type": "torchwood.server.v1.GetBucketRequest",
+          "response_type": "torchwood.server.v1.Bucket",
+          "http_method": "GET",
+          "http_path": "/v1/server/storage/buckets/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "storage:read",
+                "adminAccess": {},
+                "targetInstanceField": "id"
+              }
+            }
+          },
+          "source": "server.StorageService.GetBucket"
+        },
+        {
+          "name": "GetFile",
+          "request_type": "torchwood.server.v1.GetFileRequest",
+          "response_type": "torchwood.server.v1.File",
+          "http_method": "GET",
+          "http_path": "/v1/server/storage/buckets/{bucket_id}/files/{file_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "storage:read",
+                "adminAccess": {},
+                "targetInstanceField": "bucket_id"
+              }
+            }
+          },
+          "source": "server.StorageService.GetFile"
+        },
+        {
+          "name": "GetStorageUsage",
+          "request_type": "torchwood.server.v1.GetStorageUsageRequest",
+          "response_type": "torchwood.server.v1.StorageUsage",
+          "http_method": "GET",
+          "http_path": "/v1/server/storage/usage",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "storage:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.StorageService.GetStorageUsage"
+        },
+        {
+          "name": "ListBuckets",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.server.v1.ListBucketsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/storage/buckets",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "storage:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.StorageService.ListBuckets"
+        },
+        {
+          "name": "ListFiles",
+          "request_type": "torchwood.server.v1.ListFilesRequest",
+          "response_type": "torchwood.server.v1.ListFilesResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/storage/buckets/{bucket_id}/files",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "storage:read",
+                "adminAccess": {},
+                "targetInstanceField": "bucket_id"
+              }
+            }
+          },
+          "source": "server.StorageService.ListFiles"
+        },
+        {
+          "name": "UpdateBucket",
+          "request_type": "torchwood.server.v1.UpdateBucketRequest",
+          "response_type": "torchwood.server.v1.Bucket",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/storage/buckets/{id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "storage:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "id"
+              }
+            }
+          },
+          "source": "server.StorageService.UpdateBucket"
+        },
+        {
+          "name": "UpdateFile",
+          "request_type": "torchwood.server.v1.UpdateFileRequest",
+          "response_type": "torchwood.server.v1.File",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/storage/buckets/{bucket_id}/files/{file_id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "storage:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                },
+                "targetInstanceField": "bucket_id"
+              }
+            }
+          },
+          "source": "server.StorageService.UpdateFile"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "SubscriptionsService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "subscriptions.proto",
+      "rpc_count": 9,
+      "rpcs": [
+        {
+          "name": "CancelSubscription",
+          "request_type": "torchwood.server.v1.CancelSubscriptionRequest",
+          "response_type": "torchwood.server.v1.Subscription",
+          "http_method": "POST",
+          "http_path": "/v1/server/subscriptions/{subscription_id}:cancel",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "subscriptions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.SubscriptionsService.CancelSubscription"
+        },
+        {
+          "name": "CreatePlan",
+          "request_type": "torchwood.server.v1.CreatePlanRequest",
+          "response_type": "torchwood.server.v1.SubscriptionPlan",
+          "http_method": "POST",
+          "http_path": "/v1/server/subscriptions/plans",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "subscriptions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.SubscriptionsService.CreatePlan"
+        },
+        {
+          "name": "DeletePlan",
+          "request_type": "torchwood.server.v1.DeletePlanRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/subscriptions/plans/{plan_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "subscriptions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.SubscriptionsService.DeletePlan"
+        },
+        {
+          "name": "ExpireSubscription",
+          "request_type": "torchwood.server.v1.ExpireSubscriptionRequest",
+          "response_type": "torchwood.server.v1.Subscription",
+          "http_method": "POST",
+          "http_path": "/v1/server/subscriptions/{subscription_id}:expire",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "subscriptions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.SubscriptionsService.ExpireSubscription"
+        },
+        {
+          "name": "GetPlan",
+          "request_type": "torchwood.server.v1.GetPlanRequest",
+          "response_type": "torchwood.server.v1.SubscriptionPlan",
+          "http_method": "GET",
+          "http_path": "/v1/server/subscriptions/plans/{plan_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "subscriptions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.SubscriptionsService.GetPlan"
+        },
+        {
+          "name": "GetSubscription",
+          "request_type": "torchwood.server.v1.GetSubscriptionRequest",
+          "response_type": "torchwood.server.v1.Subscription",
+          "http_method": "GET",
+          "http_path": "/v1/server/subscriptions/{subscription_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "subscriptions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.SubscriptionsService.GetSubscription"
+        },
+        {
+          "name": "ListPlans",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.server.v1.ListPlansResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/subscriptions/plans",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "subscriptions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.SubscriptionsService.ListPlans"
+        },
+        {
+          "name": "ListSubscriptions",
+          "request_type": "torchwood.server.v1.ListSubscriptionsRequest",
+          "response_type": "torchwood.server.v1.ListSubscriptionsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/subscriptions",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "subscriptions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.SubscriptionsService.ListSubscriptions"
+        },
+        {
+          "name": "UpdatePlan",
+          "request_type": "torchwood.server.v1.UpdatePlanRequest",
+          "response_type": "torchwood.server.v1.SubscriptionPlan",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/subscriptions/plans/{plan_id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "subscriptions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.SubscriptionsService.UpdatePlan"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "UsersService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "users.proto",
+      "rpc_count": 9,
+      "rpcs": [
+        {
+          "name": "CreateUser",
+          "request_type": "torchwood.server.v1.CreateUserRequest",
+          "response_type": "torchwood.server.v1.User",
+          "http_method": "POST",
+          "http_path": "/v1/server/users",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "users:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.UsersService.CreateUser"
+        },
+        {
+          "name": "CreateUserToken",
+          "request_type": "torchwood.server.v1.GetUserRequest",
+          "response_type": "torchwood.server.v1.CreateUserTokenResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/users/{id}/tokens",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "users:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.UsersService.CreateUserToken"
+        },
+        {
+          "name": "DeleteUser",
+          "request_type": "torchwood.server.v1.GetUserRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/users/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "users:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.UsersService.DeleteUser"
+        },
+        {
+          "name": "DeleteUserSession",
+          "request_type": "torchwood.server.v1.DeleteUserSessionRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/users/{id}/sessions/{session_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "users:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.UsersService.DeleteUserSession"
+        },
+        {
+          "name": "GetUser",
+          "request_type": "torchwood.server.v1.GetUserRequest",
+          "response_type": "torchwood.server.v1.User",
+          "http_method": "GET",
+          "http_path": "/v1/server/users/{id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "users:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.UsersService.GetUser"
+        },
+        {
+          "name": "ListUserSessions",
+          "request_type": "torchwood.server.v1.GetUserRequest",
+          "response_type": "torchwood.server.v1.ListUserSessionsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/users/{id}/sessions",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "users:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.UsersService.ListUserSessions"
+        },
+        {
+          "name": "ListUsers",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.server.v1.ListUsersResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/users",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "users:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.UsersService.ListUsers"
+        },
+        {
+          "name": "UpdateUser",
+          "request_type": "torchwood.server.v1.UpdateUserRequest",
+          "response_type": "torchwood.server.v1.User",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/users/{id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "users:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.UsersService.UpdateUser"
+        },
+        {
+          "name": "UpdateUserPassword",
+          "request_type": "torchwood.server.v1.UpdateUserPasswordRequest",
+          "response_type": "torchwood.server.v1.User",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/users/{id}/password",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "users:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "member",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.UsersService.UpdateUserPassword"
+        }
+      ]
+    },
+    {
+      "plane": "server",
+      "name": "WebhooksService",
+      "proto_package": "torchwood.server.v1",
+      "proto_file": "webhooks.proto",
+      "rpc_count": 9,
+      "rpcs": [
+        {
+          "name": "CreateWebhook",
+          "request_type": "torchwood.server.v1.CreateWebhookRequest",
+          "response_type": "torchwood.server.v1.CreateWebhookResponse",
+          "http_method": "POST",
+          "http_path": "/v1/server/webhooks",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.WebhooksService.CreateWebhook"
+        },
+        {
+          "name": "DeleteWebhook",
+          "request_type": "torchwood.server.v1.GetWebhookRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/server/webhooks/{webhook_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.WebhooksService.DeleteWebhook"
+        },
+        {
+          "name": "GetDelivery",
+          "request_type": "torchwood.server.v1.GetDeliveryRequest",
+          "response_type": "torchwood.server.v1.WebhookDelivery",
+          "http_method": "GET",
+          "http_path": "/v1/server/webhooks/{webhook_id}/deliveries/{delivery_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.WebhooksService.GetDelivery"
+        },
+        {
+          "name": "GetWebhook",
+          "request_type": "torchwood.server.v1.GetWebhookRequest",
+          "response_type": "torchwood.server.v1.Webhook",
+          "http_method": "GET",
+          "http_path": "/v1/server/webhooks/{webhook_id}",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.WebhooksService.GetWebhook"
+        },
+        {
+          "name": "ListDeliveries",
+          "request_type": "torchwood.server.v1.ListDeliveriesRequest",
+          "response_type": "torchwood.server.v1.ListDeliveriesResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/webhooks/{webhook_id}/deliveries",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.WebhooksService.ListDeliveries"
+        },
+        {
+          "name": "ListWebhooks",
+          "request_type": "torchwood.shared.v1.ListRequest",
+          "response_type": "torchwood.server.v1.ListWebhooksResponse",
+          "http_method": "GET",
+          "http_path": "/v1/server/webhooks",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:read",
+                "adminAccess": {}
+              }
+            }
+          },
+          "source": "server.WebhooksService.ListWebhooks"
+        },
+        {
+          "name": "RedeliverDelivery",
+          "request_type": "torchwood.server.v1.RedeliverDeliveryRequest",
+          "response_type": "torchwood.server.v1.WebhookDelivery",
+          "http_method": "POST",
+          "http_path": "/v1/server/webhooks/{webhook_id}/deliveries/{delivery_id}:redeliver",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.WebhooksService.RedeliverDelivery"
+        },
+        {
+          "name": "RotateWebhookSecret",
+          "request_type": "torchwood.server.v1.RotateWebhookSecretRequest",
+          "response_type": "torchwood.server.v1.WebhookSecret",
+          "http_method": "POST",
+          "http_path": "/v1/server/webhooks/{webhook_id}:rotate-secret",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.WebhooksService.RotateWebhookSecret"
+        },
+        {
+          "name": "UpdateWebhook",
+          "request_type": "torchwood.server.v1.UpdateWebhookRequest",
+          "response_type": "torchwood.server.v1.Webhook",
+          "http_method": "PATCH",
+          "http_path": "/v1/server/webhooks/{webhook_id}",
+          "body": "*",
+          "rule": {
+            "server": {
+              "serviceAccess": {
+                "apiKeyScope": "functions:write",
+                "adminAccess": {
+                  "roles": [
+                    "admin",
+                    "owner"
+                  ]
+                }
+              }
+            }
+          },
+          "source": "server.WebhooksService.UpdateWebhook"
+        }
+      ]
+    },
+    {
+      "plane": "console",
+      "name": "AdminsService",
+      "proto_package": "torchwood.console.v1",
+      "proto_file": "admins.proto",
+      "rpc_count": 6,
+      "rpcs": [
+        {
+          "name": "CreateAdmin",
+          "request_type": "torchwood.console.v1.CreateAdminRequest",
+          "response_type": "torchwood.console.v1.Admin",
+          "http_method": "POST",
+          "http_path": "/v1/console/admins",
+          "body": "*",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.AdminsService.CreateAdmin"
+        },
+        {
+          "name": "DeleteAdmin",
+          "request_type": "torchwood.console.v1.DeleteAdminRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/console/admins/{id}",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.AdminsService.DeleteAdmin"
+        },
+        {
+          "name": "GetCurrentAdmin",
+          "request_type": "torchwood.console.v1.GetCurrentAdminRequest",
+          "response_type": "torchwood.console.v1.Admin",
+          "http_method": "GET",
+          "http_path": "/v1/console/admins/me",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "console"
+                ]
+              }
+            }
+          },
+          "source": "console.AdminsService.GetCurrentAdmin"
+        },
+        {
+          "name": "ListAdmins",
+          "request_type": "torchwood.console.v1.ListAdminsRequest",
+          "response_type": "torchwood.console.v1.ListAdminsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/console/admins",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "admin",
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.AdminsService.ListAdmins"
+        },
+        {
+          "name": "UpdateAdmin",
+          "request_type": "torchwood.console.v1.UpdateAdminRequest",
+          "response_type": "torchwood.console.v1.Admin",
+          "http_method": "PATCH",
+          "http_path": "/v1/console/admins/{id}",
+          "body": "*",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.AdminsService.UpdateAdmin"
+        },
+        {
+          "name": "UpdateCurrentAdmin",
+          "request_type": "torchwood.console.v1.UpdateCurrentAdminRequest",
+          "response_type": "torchwood.console.v1.Admin",
+          "http_method": "PATCH",
+          "http_path": "/v1/console/admins/me",
+          "body": "*",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "console"
+                ]
+              }
+            }
+          },
+          "source": "console.AdminsService.UpdateCurrentAdmin"
+        }
+      ]
+    },
+    {
+      "plane": "console",
+      "name": "ConsoleAuthService",
+      "proto_package": "torchwood.console.v1",
+      "proto_file": "auth.proto",
+      "rpc_count": 5,
+      "rpcs": [
+        {
+          "name": "GetSetupStatus",
+          "request_type": "torchwood.console.v1.GetSetupStatusRequest",
+          "response_type": "torchwood.console.v1.GetSetupStatusResponse",
+          "http_method": "GET",
+          "http_path": "/v1/console/auth/setup-status",
+          "rule": {
+            "console": {
+              "public": true
+            }
+          },
+          "source": "console.ConsoleAuthService.GetSetupStatus"
+        },
+        {
+          "name": "RefreshToken",
+          "request_type": "torchwood.console.v1.RefreshTokenRequest",
+          "response_type": "torchwood.console.v1.SignInResponse",
+          "http_method": "POST",
+          "http_path": "/v1/console/auth/refresh",
+          "body": "*",
+          "rule": {
+            "console": {
+              "public": true
+            }
+          },
+          "source": "console.ConsoleAuthService.RefreshToken"
+        },
+        {
+          "name": "SignIn",
+          "request_type": "torchwood.console.v1.SignInRequest",
+          "response_type": "torchwood.console.v1.SignInResponse",
+          "http_method": "POST",
+          "http_path": "/v1/console/auth/sign-in",
+          "body": "*",
+          "rule": {
+            "console": {
+              "public": true
+            }
+          },
+          "source": "console.ConsoleAuthService.SignIn"
+        },
+        {
+          "name": "SignOut",
+          "request_type": "torchwood.console.v1.SignOutRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "POST",
+          "http_path": "/v1/console/auth/sign-out",
+          "body": "*",
+          "rule": {
+            "console": {
+              "public": true
+            }
+          },
+          "source": "console.ConsoleAuthService.SignOut"
+        },
+        {
+          "name": "SignUp",
+          "request_type": "torchwood.console.v1.SignUpRequest",
+          "response_type": "torchwood.console.v1.SignUpResponse",
+          "http_method": "POST",
+          "http_path": "/v1/console/auth/sign-up",
+          "body": "*",
+          "rule": {
+            "console": {
+              "public": true
+            }
+          },
+          "source": "console.ConsoleAuthService.SignUp"
+        }
+      ]
+    },
+    {
+      "plane": "console",
+      "name": "LeaderboardsService",
+      "proto_package": "torchwood.console.v1",
+      "proto_file": "leaderboards.proto",
+      "rpc_count": 13,
+      "rpcs": [
+        {
+          "name": "CreateLeaderboardBoard",
+          "request_type": "torchwood.console.v1.CreateLeaderboardBoardRequest",
+          "response_type": "torchwood.shared.v1.LeaderboardBoard",
+          "http_method": "POST",
+          "http_path": "/v1/console/leaderboards/boards",
+          "body": "*",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.CreateLeaderboardBoard"
+        },
+        {
+          "name": "DeleteLeaderboardBoard",
+          "request_type": "torchwood.console.v1.DeleteLeaderboardBoardRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/console/leaderboards/boards/{board_id}",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.DeleteLeaderboardBoard"
+        },
+        {
+          "name": "DeleteLeaderboardEntry",
+          "request_type": "torchwood.console.v1.DeleteLeaderboardEntryRequest",
+          "response_type": "torchwood.shared.v1.Empty",
+          "http_method": "DELETE",
+          "http_path": "/v1/console/leaderboards/boards/{board_id}/entries/{subject_id}",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.DeleteLeaderboardEntry"
+        },
+        {
+          "name": "GetLeaderboardBoard",
+          "request_type": "torchwood.console.v1.GetLeaderboardBoardRequest",
+          "response_type": "torchwood.shared.v1.LeaderboardBoard",
+          "http_method": "GET",
+          "http_path": "/v1/console/leaderboards/boards/{board_id}",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "admin",
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.GetLeaderboardBoard"
+        },
+        {
+          "name": "GetLeaderboardEntry",
+          "request_type": "torchwood.console.v1.GetLeaderboardEntryRequest",
+          "response_type": "torchwood.shared.v1.LeaderboardScoreSnapshot",
+          "http_method": "GET",
+          "http_path": "/v1/console/leaderboards/boards/{board_id}/entries/{subject_id}",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "admin",
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.GetLeaderboardEntry"
+        },
+        {
+          "name": "GetLeaderboardSettlement",
+          "request_type": "torchwood.console.v1.GetLeaderboardSettlementRequest",
+          "response_type": "torchwood.console.v1.GetLeaderboardSettlementResponse",
+          "http_method": "GET",
+          "http_path": "/v1/console/leaderboards/boards/{board_id}/settlements/{period}",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "admin",
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.GetLeaderboardSettlement"
+        },
+        {
+          "name": "ListLeaderboardBoardPeriods",
+          "request_type": "torchwood.console.v1.ListLeaderboardBoardPeriodsRequest",
+          "response_type": "torchwood.console.v1.ListLeaderboardBoardPeriodsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/console/leaderboards/boards/{board_id}/periods",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "admin",
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.ListLeaderboardBoardPeriods"
+        },
+        {
+          "name": "ListLeaderboardBoards",
+          "request_type": "torchwood.console.v1.ListLeaderboardBoardsRequest",
+          "response_type": "torchwood.console.v1.ListLeaderboardBoardsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/console/leaderboards/boards",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "admin",
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.ListLeaderboardBoards"
+        },
+        {
+          "name": "ListLeaderboardSettlements",
+          "request_type": "torchwood.console.v1.ListLeaderboardSettlementsRequest",
+          "response_type": "torchwood.console.v1.ListLeaderboardSettlementsResponse",
+          "http_method": "GET",
+          "http_path": "/v1/console/leaderboards/boards/{board_id}/settlements",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "admin",
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.ListLeaderboardSettlements"
+        },
+        {
+          "name": "ListLeaderboardTop",
+          "request_type": "torchwood.console.v1.ListLeaderboardTopRequest",
+          "response_type": "torchwood.shared.v1.ListLeaderboardTopResponse",
+          "http_method": "GET",
+          "http_path": "/v1/console/leaderboards/boards/{board_id}/top",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "admin",
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.ListLeaderboardTop"
+        },
+        {
+          "name": "RerunLeaderboardSettlement",
+          "request_type": "torchwood.console.v1.RerunLeaderboardSettlementRequest",
+          "response_type": "torchwood.console.v1.LeaderboardSettlementAck",
+          "http_method": "POST",
+          "http_path": "/v1/console/leaderboards/boards/{board_id}/settlements/{period}:rerun",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.RerunLeaderboardSettlement"
+        },
+        {
+          "name": "UpdateLeaderboardBoard",
+          "request_type": "torchwood.console.v1.UpdateLeaderboardBoardRequest",
+          "response_type": "torchwood.shared.v1.LeaderboardBoard",
+          "http_method": "PATCH",
+          "http_path": "/v1/console/leaderboards/boards/{board_id}",
+          "body": "*",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.UpdateLeaderboardBoard"
+        },
+        {
+          "name": "VoidLeaderboardSettlement",
+          "request_type": "torchwood.console.v1.VoidLeaderboardSettlementRequest",
+          "response_type": "torchwood.console.v1.LeaderboardSettlementAck",
+          "http_method": "POST",
+          "http_path": "/v1/console/leaderboards/boards/{board_id}/settlements/{period}:void",
+          "rule": {
+            "console": {
+              "adminAccess": {
+                "roles": [
+                  "owner"
+                ]
+              }
+            }
+          },
+          "source": "console.LeaderboardsService.VoidLeaderboardSettlement"
+        }
+      ]
+    }
+  ]
+}
